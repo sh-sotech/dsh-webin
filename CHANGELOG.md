@@ -1,3 +1,21 @@
+## 未发布
+
+### 新增：对话归档（默认关）
+
+把**经 DSH 发出**的每一轮对话（本轮发往网页的提示 + 网页模型的回复）写成可读的 Markdown。
+走 host 侧事件：在「提示已投递、回复已收齐、游标已推进」之后落盘，不读网页 DOM，
+所以不受虚拟列表滚动影响，也不需要账号就能离线回归。
+
+- `src/host/archive.ts`（新增）：`<目录>/<平台>/<日期>-<会话>-<哈希>.md` 一个 DSH 会话一个文件、逐轮追加；
+  同名 `.jsonl` 每轮一行（带任务号，用于去重）；`_index.json` 做会话 → 文件索引；
+  同一任务号不写两次；回复里没闭合的代码围栏会补闭合，避免后面的轮次被渲染成代码。
+- `src/shared/config.ts`：新增 `archiveEnabled`（默认 `false`）与 `archiveDir`（默认空 = `~/Documents/dsh-webin-archive`）；
+  `checkConfig` 增加文本字段校验（`TEXT_LIMITS`：非字符串 / 含 NUL / 超长 ⇒ 回退默认并报告）。
+- `src/host/adapter.ts`：`AdapterDeps.archive` —— 只在成功的轮次后调用，归档出错只记 warn，不影响本轮回复。
+- `src/host/index.ts`：注入归档器（每轮读配置，设置页改完立刻生效）；关着时不建目录、不写文件。
+- `src/client/index.ts`：设置页新增「归档」分组（开关 + 目录输入框）。
+- `scripts/verify-archive.mjs`（新增）：离线回归，已挂进 `npm run check`。
+
 ## v0.3.1
 
 ### 修复：非 DeepSeek 平台永远显示「未登录」（腾讯元宝、通义千问等）

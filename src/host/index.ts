@@ -39,6 +39,7 @@ import { homedir } from 'node:os'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import { createAdapter, JobQueue, routeFor, ROUTE_PREFIX } from './adapter'
 import type { CursorStore, SessionCursor } from './adapter'
+import { archiveTurn, resolveArchiveDir, DEFAULT_ARCHIVE_DIRNAME, type TurnRecord } from './archive'
 import { DEFAULT_PROVIDER_ID, ProviderRegistry } from '../shared/providers'
 import { cookieHasCredential, snapshotTextLooksLoggedIn, type LoginHints } from '../shared/auth-snapshot'
 import {
@@ -71,6 +72,9 @@ export const name = 'dsh-webin'
 
 /** 硬依赖 webServer（路由）与 llm（注册 provider）。 */
 export const inject = ['webServer', 'llm']
+
+/** 归档的纯函数入口 —— 单独导出给离线回归脚本直接调用（不经过开关）。 */
+export { archiveTurn, resolveArchiveDir, DEFAULT_ARCHIVE_DIRNAME }
 
 /** 路由前缀（client 半同源 fetch 这个前缀）。 */
 const API_PREFIX = '/dsh-webin/api'
@@ -683,6 +687,15 @@ export async function apply(ctx: {
      * 的修复方向完全不同——前者切标签就好，后者只能换 Desktop 版。
      */
     hostCapability: () => hostCapability(),
+    /**
+     * ⭐ 对话归档（默认关）。**每轮读一次配置** —— 设置页打开开关立刻生效，不用重启。
+     * 关着时直接返回：不建目录、不写文件、没有任何副作用。
+     */
+    archive: (turn: TurnRecord) => {
+      const cfg = readConfig().config
+      if (cfg.archiveEnabled !== true) return undefined
+      return archiveTurn(resolveArchiveDir(cfg.archiveDir), turn)
+    },
     cursorStore: {
       load: (platform) => {
         const path = sessionsPath(platform)
@@ -1407,6 +1420,9 @@ export async function apply(ctx: {
         /** 开关可能变了（exposeModelsInPicker）⇒ 强制重注册，让选择器立刻刷新。 */
         syncProviders(true)
         log.info?.(`配置已更新：${describeConfig(checked.config)}`)
+        if (checked.config.archiveEnabled === true) {
+          log.info?.(`对话归档已开启：目录 ${resolveArchiveDir(checked.config.archiveDir)}`)
+        }
         sendJson(res, 200, {
           ok: true,
           config: checked.config,
@@ -1766,5 +1782,9 @@ export async function apply(ctx: {
     })
   }, 'dsh-webin: reload check injection')
 
+  const bootConfig = readConfig().config
+  if (bootConfig.archiveEnabled === true) {
+    log.info?.(`对话归档已开启：目录 ${resolveArchiveDir(bootConfig.archiveDir)}`)
+  }
   log.info?.(`host ready; api=${API_PREFIX} state=${stateRoot()}`)
 }

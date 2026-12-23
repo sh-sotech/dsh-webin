@@ -31,6 +31,7 @@ import { DEFAULT_PROVIDER_ID, ProviderRegistry } from '../shared/providers'
 import { buildToolSection, parseToolCalls, type ToolSchema } from './tool-protocol'
 import { contentToText, normalizeNewlines, serializeMessages, type DshMessage } from './serialize'
 import { DEFAULT_CONFIG, type WebinConfig } from '../shared/config'
+import type { TurnRecord } from './archive'
 
 /** 路由名前缀：最终路由名 = `${ROUTE_PREFIX}-${provider.id}`。 */
 export const ROUTE_PREFIX = 'webin'
@@ -894,6 +895,15 @@ export interface AdapterDeps {
    * 未注入时不做任何额外判断（保持旧行为，测试与降级路径不受影响）。
    */
   hostCapability?: () => string | undefined
+
+  /**
+   * ⭐ 归档一轮**已成功**的对话（host 注入；缺省 = 不归档）。
+   *
+   * 只在「提示已投递、回复已收回、游标已推进」之后调用 —— 失败 / 取消 / 超时的轮次不归档。
+   * 它抛错或 reject **只记一条 warn**，绝不影响本轮回复：归档是旁路，不是主链路。
+   * 开关与目录由注入方每次读配置决定（这里不看配置）。
+   */
+  archive?: (turn: TurnRecord) => void | Promise<unknown>
 }
 /** 构造 adapter（鸭子类型对象；不继承 LlmAdapter 基类，所以方法要齐）。 */
 /**
@@ -1508,6 +1518,41 @@ export function createAdapter(deps: AdapterDeps) {
         chatUrl: result.chatUrl,
       })
       deps.logger?.debug?.(`${sessionKey} 绑定对话 ${result.chatUrl}（已落盘）`)
+    }
+
+    /**
+     * ⭐ 归档（旁路，默认关）—— 见 `AdapterDeps.archive` 与 `src/host/archive.ts`。
+     *
+     * 记的是**实际发往网页的提示**（`job.prompt`）：默认 `userOnly` 下它就是用户原话。
+     * 不 await：归档再慢也不能拖慢把回复交给 DSH；出错只 warn。
+     */
+    const archive = deps.archive
+    if (archive !== undefined) {
+      const turn: TurnRecord = {
+        jobId: job.id,
+        platform: provider.id,
+        model: options.model,
+        sessionId: job.sessionId,
+        sessionKey,
+        prompt: job.prompt,
+        reply: result.text,
+        think: result.think,
+        status: result.status,
+        chatUrl: result.chatUrl,
+        sentAt: job.createdAt,
+        receivedAt: Date.now(),
+      }
+      const onArchiveError = (error: unknown): void => {
+        deps.logger?.warn?.(`归档失败（不影响本轮回复）job ${job.id}: ${(error as Error)?.message ?? String(error)}`)
+      }
+      try {
+        const pending = archive(turn)
+        if (pending !== null && typeof pending === 'object' && typeof (pending as Promise<unknown>).then === 'function') {
+          void (pending as Promise<unknown>).catch(onArchiveError)
+        }
+      } catch (error) {
+        onArchiveError(error)
+      }
     }
 
     /**

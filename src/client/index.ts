@@ -632,6 +632,12 @@ const CSS = `
   color:var(--dsw-alias-label-primary);transition:border-color .16s ease,box-shadow .16s ease}
 .ldw-num:focus{border-color:color-mix(in srgb,var(--dsw-alias-state-business-primary) 62%,var(--dsw-alias-border-l2));
   box-shadow:inset 0 1px 2px rgb(0 0 0 / 5%),0 0 0 3px color-mix(in srgb,var(--dsw-alias-state-business-primary) 14%,transparent)}
+.ldw-text{width:360px;max-width:100%;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:11.5px;
+  padding:5px 8px;border-radius:8px;border:1px solid var(--dsw-alias-border-l2);
+  background:var(--dsw-alias-bg-layer-1);box-shadow:inset 0 1px 2px rgb(0 0 0 / 5%);
+  color:var(--dsw-alias-label-primary);transition:border-color .16s ease,box-shadow .16s ease}
+.ldw-text:focus{border-color:color-mix(in srgb,var(--dsw-alias-state-business-primary) 62%,var(--dsw-alias-border-l2));
+  box-shadow:inset 0 1px 2px rgb(0 0 0 / 5%),0 0 0 3px color-mix(in srgb,var(--dsw-alias-state-business-primary) 14%,transparent)}
 .ldw-unit{flex:none;font-size:11px;color:var(--dsw-alias-label-quaternary);min-width:22px}
 .ldw-note{font-size:11px;color:var(--dsw-alias-label-tertiary);line-height:1.5;margin:0}
 .ldw-textarea{font:inherit;font-size:11.5px;padding:10px;border-radius:11px;resize:vertical;
@@ -4823,6 +4829,8 @@ interface FieldSpec {
   hint?: string
   /** 布尔字段渲染成开关。 */
   bool?: boolean
+  /** 文本字段渲染成单行输入框（归档目录）。 */
+  text?: boolean
   /** 数值字段的显示换算（存 ms，显示秒）。 */
   scale?: number
 }
@@ -4830,10 +4838,11 @@ interface FieldSpec {
 /**
  * 配置分组。
  *
- * 分组不是装饰 —— 用户面对 11 个数字会懵。按**意图**分成三组：
+ * 分组不是装饰 —— 用户面对一堆数字会懵。按**意图**分成四组：
  *   - 防封号：担心账号安全时来这调
  *   - 行为：遇到超时/截断时来这调
  *   - 诊断：出问题时来这看
+ *   - 归档：想把对话存成文档时来这开（默认关）
  */
 const FIELD_GROUPS: { title: string; note: string; fields: FieldSpec[] }[] = [
   {
@@ -4916,6 +4925,24 @@ const FIELD_GROUPS: { title: string; note: string; fields: FieldSpec[] }[] = [
     title: '诊断',
     note: '出问题时打开，看浏览器控制台。',
     fields: [{ key: 'verboseLog', label: '详细日志', bool: true }],
+  },
+  {
+    title: '归档',
+    note: '把经 DSH 发出的每一轮对话（提示 + 回复）存成 Markdown 文件。默认关。',
+    fields: [
+      {
+        key: 'archiveEnabled',
+        label: '归档对话轮次',
+        bool: true,
+        hint: '关着时不写任何文件。打开后，每一轮成功的对话会追加到归档目录里的 Markdown 文件。',
+      },
+      {
+        key: 'archiveDir',
+        label: '归档目录',
+        text: true,
+        hint: '留空 = ~/Documents/dsh-webin-archive。可用 ~ 开头；目录不存在会自动创建。',
+      },
+    ],
   },
 ]
 
@@ -5292,6 +5319,27 @@ export function LdwSettings(): unknown {
       )
     }
 
+    /** 文本字段：单行输入框（归档目录）。host 会 trim 并校验，这里只负责收集。 */
+    if (spec.text === true) {
+      return createElement(
+        'div',
+        { key: spec.key as string, className: 'ldw-fieldrow' },
+        createElement('span', { className: 'ldw-field-label' }, spec.label),
+        createElement(
+          'span',
+          { className: 'ldw-field-inline' },
+          createElement('input', {
+            type: 'text',
+            className: 'ldw-text',
+            value: typeof value === 'string' ? value : '',
+            placeholder: '~/Documents/dsh-webin-archive',
+            onChange: (e: { target: { value: string } }) => setField(spec.key, e.target.value),
+          }),
+        ),
+        createElement('span', { className: 'ldw-hint' }, spec.hint ?? ''),
+      )
+    }
+
     return createElement(
       'div',
       { key: spec.key as string, className: 'ldw-fieldrow' },
@@ -5322,7 +5370,7 @@ export function LdwSettings(): unknown {
     )
   }
 
-  /** 配置表单（三个分组）。 */
+  /** 配置表单（四个分组）。 */
   const configForm =
     form === null
       ? createElement('p', { className: 'ldw-note' }, '正在读取配置…')
