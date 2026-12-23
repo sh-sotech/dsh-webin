@@ -59,8 +59,10 @@ import {
   parseMode,
   parseFloatRect,
   resizeFloatRect,
+  shouldStartDrag,
   sessionListState,
   shortUrl,
+  type DragTargetLike,
   type FloatRect,
   type SessionRow,
   type TabRect,
@@ -594,6 +596,8 @@ const CSS = `
   visibility:visible;border:.5px solid var(--dsw-alias-border-l2);background:var(--dsw-alias-bg-layer-1);
   color:var(--dsw-alias-label-primary);font:var(--dsw-font-xxs-12);font-weight:600;
   box-shadow:0 6px 20px color-mix(in srgb,#000 28%,transparent)}
+/* 头像靠 position:fixed 相对视口定位：.webin-host 及其祖先不能加 transform / filter / contain / perspective，
+   否则固定定位会改成相对宿主，最小化时（宿主在 -10000px）头像会跟着跑到屏幕外。verify-float 有断言。 */
 
 /* ══════════════════════════════════════════════════════════════════════
    LDW 设置页 · 视觉系统
@@ -903,6 +907,8 @@ interface DragEventLike {
   pointerId: number
   clientX: number
   clientY: number
+  /** 按下点所在的元素：用来判断「这次按下该不该开始拖动」。 */
+  target: unknown
   preventDefault(): void
   currentTarget: HTMLElement
 }
@@ -1340,6 +1346,11 @@ export function LdwHost(): unknown {
   const dragRef = useRef<DragState | null>(null)
   const startDrag = (kind: DragState['kind']) => (e: DragEventLike): void => {
     if (e.button !== 0) return
+    /**
+     * 按在按钮 / 输入框上不拖动（「回到标签」「最小化」就在标题栏里）。
+     * 否则指针被抓到标题栏，click 的目标变成标题栏，按钮点了没反应（用户真机反馈）。
+     */
+    if (!shouldStartDrag(e.target as DragTargetLike | null | undefined)) return
     e.preventDefault()
     dragRef.current = { kind, startX: e.clientX, startY: e.clientY, origin: floatRectRef.current }
     try {
@@ -4841,7 +4852,9 @@ const EARLY_GIVE_UP_MS = 120_000
                         { className: 'webin-empty', key: 'empty' },
                         '这个平台还没有会话记录。',
                         createElement('br'),
-                        '经 DSH 发过一轮对话后，这里会出现它的网页对话地址。',
+                        '这里只记录「经 DSH 发出」的对话：在 DSH 里选网页版模型发过一轮后才会出现。',
+                        createElement('br'),
+                        '直接在网页里聊的对话不会记进来，所以现在还没有备注框。',
                       ),
                     ]
                   : sessions.rows.map((row) =>

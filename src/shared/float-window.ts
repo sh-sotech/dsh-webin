@@ -197,6 +197,54 @@ export function parseFloatRect(value: unknown, viewport: Viewport): FloatRect {
 }
 
 /**
+ * 按下点落在这些元素（或它们里面）时不开始拖动 —— 点击要原样交给它们。
+ *
+ * 用户真机反馈：「回到标签」「最小化」点了没反应。原因是标题栏整体挂了拖动：
+ * 按钮上的 pointerdown 冒泡到标题栏后被 `setPointerCapture` 抓走，
+ * pointerup 也改派给标题栏，于是 click 的目标变成标题栏，按钮的 onClick 永远不触发。
+ */
+export const DRAG_INTERACTIVE_SELECTOR =
+  'button,input,select,textarea,a,summary,label,video,audio,iframe,webview,' +
+  '[contenteditable]:not([contenteditable="false"]),[role="button"],[role="link"],[role="textbox"],[role="menuitem"],[draggable="true"]'
+
+const DRAG_INTERACTIVE_TAG_NAMES: ReadonlySet<string> = new Set([
+  'BUTTON',
+  'INPUT',
+  'SELECT',
+  'TEXTAREA',
+  'A',
+  'SUMMARY',
+  'LABEL',
+  'VIDEO',
+  'AUDIO',
+  'IFRAME',
+  'WEBVIEW',
+])
+
+/** 事件 target 的最小结构：真实 DOM 的 Element 自带 tagName / isContentEditable / closest。 */
+export interface DragTargetLike {
+  tagName?: unknown
+  isContentEditable?: unknown
+  closest?: (selector: string) => unknown
+}
+
+/** 这次 pointerdown 要不要开始拖动：落在交互元素上 ⇒ false（让点击照常发生）。 */
+export function shouldStartDrag(target: DragTargetLike | null | undefined): boolean {
+  if (target === null || target === undefined || typeof target !== 'object') return true
+  if (target.isContentEditable === true) return false
+  const tag = typeof target.tagName === 'string' ? target.tagName.toUpperCase() : ''
+  if (DRAG_INTERACTIVE_TAG_NAMES.has(tag)) return false
+  if (typeof target.closest === 'function') {
+    try {
+      if (target.closest(DRAG_INTERACTIVE_SELECTOR) !== null) return false
+    } catch {
+      /* 宿主不认这个选择器：按「可以拖动」处理，功能不因此失效 */
+    }
+  }
+  return true
+}
+
+/**
  * 三种模式下宿主的盒子。
  *
  *   - `tab`：跟随占位符；占位符不在（标签切走）⇒ 挪出视口 + 不可见。

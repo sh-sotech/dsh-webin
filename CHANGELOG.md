@@ -38,6 +38,12 @@
   `??` 短路而没有触发；现在改成与 `diffPrompt().commit()` 同一算法的写法：
   `options.messages.length`，以及 `system` 去首尾空白后的指纹。
 
+- 浮窗标题栏的「回到标签」「最小化」点了没反应（用户真机反馈）：标题栏整体挂了拖动，
+   按钮上的 pointerdown 冒泡上去后被 `setPointerCapture` 抓走，click 的目标变成标题栏。
+   `src/shared/float-window.ts` 新增 `shouldStartDrag`：按下点落在按钮 / 输入框 / 链接等交互元素上时不开始拖动；
+   `src/client/index.ts` 的 `startDrag` 先做这道判断再 `preventDefault` / 抓指针。
+   右栏会话列表的空态文案改为说明「这里只记录经 DSH 发出的对话」，避免被当成备注功能坏了。
+
 ### 校验
 
 - `scripts/verify-scope.mjs`（新增）：用 TypeScript 编译器 API 进程内检查 host 入口，

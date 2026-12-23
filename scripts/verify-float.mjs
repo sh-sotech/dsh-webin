@@ -87,6 +87,7 @@ const {
   formatSessionTime,
   displaySessionKey,
   shortUrl,
+  shouldStartDrag,
 } = pure
 const pureOk = typeof parseMode === 'function'
 if (!pureOk) {
@@ -317,6 +318,49 @@ check('guest 容器仍是源码里无条件渲染的同一行（切模式不重�
 check('浮窗模式不隐藏输入框', clientSrc.includes("applyComposerHidden(composerHidden && visible && mode === 'tab')"), true)
 check('宿主盒子只由 hostBoxFor 计算', clientSrc.includes('const box = hostBoxFor(mode, rect, floatRect)'), true)
 check('README 有浮窗文档', /浮窗/.test(readme), true)
+
+// ── [10] 拖动不劫持按钮 + 最小化头像 ──────────────────────────────────────────
+console.log('[10] 拖动不劫持按钮（用户真机反馈：「回到标签」「最小化」点了没反应）')
+check('按在按钮上 ⇒ 不拖动', shouldStartDrag({ tagName: 'BUTTON', closest: () => ({}) }), false)
+check('按在按钮里的文字容器上 ⇒ 不拖动', shouldStartDrag({ tagName: 'SPAN', closest: () => ({}) }), false)
+check('按在输入框 / 下拉 / 文本域 / 链接上 ⇒ 不拖动', ['INPUT', 'SELECT', 'TEXTAREA', 'A'].every((t) => shouldStartDrag({ tagName: t }) === false), true)
+check('按在可编辑区域 ⇒ 不拖动', shouldStartDrag({ tagName: 'DIV', isContentEditable: true }), false)
+check('按在标题文字上 ⇒ 拖动', shouldStartDrag({ tagName: 'SPAN', closest: () => null }), true)
+check('按在标题栏空白处 ⇒ 拖动', shouldStartDrag({ tagName: 'DIV', closest: () => null }), true)
+check('按在缩放柄上 ⇒ 拖动', shouldStartDrag({ tagName: 'DIV', closest: () => null }), true)
+check('closest 抛错（宿主不认选择器）⇒ 仍可拖动', shouldStartDrag({ tagName: 'DIV', closest: () => { throw new Error('bad selector') } }), true)
+check('target 缺失 / 非对象 ⇒ 拖动', [null, undefined, 'x', 3].every((t) => shouldStartDrag(t) === true), true)
+check('小写标签名也认', shouldStartDrag({ tagName: 'button', closest: () => null }), false)
+check(
+  'startDrag 先判断该不该拖，再 preventDefault / 抓指针',
+  /if \(!shouldStartDrag\(e\.target[^)]*\)\) return\s*\n\s*e\.preventDefault\(\)/.test(clientSrc),
+  true,
+)
+check(
+  '「回到标签」⇒ setMode(\'tab\') 并切回网页版对话标签',
+  /key: 'tab',[\s\S]{0,260}?setMode\('tab'\)[\s\S]{0,160}?openWebinTab\(\)/.test(clientSrc),
+  true,
+)
+check('「最小化」⇒ setMode(\'minimized\')', /key: 'min',[\s\S]{0,260}?setMode\('minimized'\)/.test(clientSrc), true)
+check(
+  '头像只在最小化时显示，点它回到浮窗',
+  /key: 'avatar',[\s\S]{0,160}?mode === 'minimized' \? 'block' : 'none'[\s\S]{0,200}?onClick: \(\) => setMode\('float'\)/.test(clientSrc),
+  true,
+)
+check(
+  '头像是相对视口的 fixed，并自己声明可见（宿主隐藏时仍露出）',
+  /\.webin-avatar\{[^}]*position:fixed[^}]*\}/.test(clientSrc) && /\.webin-avatar\{[^}]*visibility:visible[^}]*\}/.test(clientSrc),
+  true,
+)
+/**
+ * 固定定位的头像只有在「宿主不是它的包含块」时才相对视口定位。
+ * 宿主一旦带 transform / filter / contain / perspective，头像就会跟着宿主挪到屏幕外（最小化时宿主在 -10000px）。
+ */
+for (const rule of ['\\.webin-host\\{', '\\.webin-host\\.webin-float\\{']) {
+  const block = (clientSrc.match(new RegExp(rule + '[^}]*\\}')) ?? [''])[0]
+  check(`宿主样式 ${rule.replace(/\\/g, '')}…} 不含 transform / filter / contain / perspective`, /transform|filter|contain|perspective/.test(block), false)
+}
+check('空态文案说明了会话从哪来、为什么现在没有', clientSrc.includes('这里只记录「经 DSH 发出」的对话') && clientSrc.includes('直接在网页里聊的对话不会记进来'), true)
 
 console.log(`结果：${pass} 通过 / ${fail} 失败`)
 cleanupState()
