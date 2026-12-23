@@ -5,19 +5,30 @@
 
 ## 来源与授权
 
-**这是 `cv-superding/dsh-webin`（作者 moChen）的派生版本**，接在它的 v0.2.25 之后继续维护，
-遵循原项目的 Apache License 2.0。原始提交历史完整保留在本仓库中（作者署名未改）。
+本项目是 `dsh-webin` 的第三代维护分支，原始代码与设计出自 **moChen**：
+
+- **原始作者**：[moChen](https://github.com/cv-superding) —— [`cv-superding/dsh-webin`](https://github.com/cv-superding/dsh-webin)，
+  本分支接续其 v0.2.25（`dfa5262`），遵循 Apache License 2.0。
+- **前任派生**：[`biezhixiwodainiwanzhangba/dsh-webin`](https://github.com/biezhixiwodainiwanzhangba/dsh-webin) —— v0.3.0，
+  「网页版对话」界面重做、输入框「+」入口、验证墙检测等出自这一版。
+- **本仓库**：[`sh-sotech/dsh-webin`](https://github.com/sh-sotech/dsh-webin) —— 自 v0.3.1 起维护，
+  修复多平台登录判定与标签显示，并继续接受 issue。
+
+原始提交历史与作者署名完整保留在本仓库中。
 
 | | |
 |---|---|
-| 上游 | `https://github.com/cv-superding/dsh-webin`（v0.2.25 = `dfa5262`）|
-| 本派生 | `https://github.com/biezhixiwodainiwanzhangba/dsh-webin` |
+| 原始项目 / 作者 | `cv-superding/dsh-webin` / moChen（v0.2.25 = `dfa5262`）|
+| 前任派生 | `biezhixiwodainiwanzhangba/dsh-webin`（v0.3.0）|
+| 本仓库 | `https://github.com/sh-sotech/dsh-webin` |
+| 当前版本 | **v0.3.1**（2026-12-23，见 [CHANGELOG.md](CHANGELOG.md)）|
+| 本地项目路径 | `F:\AgentWorkspace\_projects\20261223_dsh_webin` |
 | 许可证 | Apache-2.0，修改说明见 [NOTICE](NOTICE)，改动清单见 [CHANGELOG.md](CHANGELOG.md) |
 
 同名 fork 说明：`zgbkdzj/dsh-webin`（袋子君）与本站是**同一上游的两个不同 fork**，
 不是彼此的后续版本 —— 他那份停在 v0.2.24，本仓库接的是 v0.2.25。
 
-本项目是社区派生版本，不代表原作者背书；名称「dsh-webin」沿用自上游，仅用于指明派生关系。
+本项目是社区派生版本，不代表原作者与前任维护者背书；名称「dsh-webin」沿用自上游，仅用于指明派生关系。
 
 Unofficial DSH plugin — 用**真实浏览器**驱动多个 AI 网页版（DeepSeek / 通义千问 / …）。
 
@@ -83,7 +94,7 @@ globalThis.dshDesktop
 
 ```bash
 # 从本地目录装进 DSH 的 desktop profile
-dsh plugin --profile desktop add link:F:/Code/DSH-Code/dsh-webin/dsh-webin
+dsh plugin --profile desktop add link:F:/AgentWorkspace/_projects/20261223_dsh_webin
 
 # 或从 npm（若已发布）
 dsh plugin --profile desktop add dsh-webin
@@ -93,7 +104,7 @@ dsh plugin --profile desktop add dsh-webin
 > 官方 DSH Desktop 用的就是这个保留名；用 `dsh web` 的人则是 `web`。
 > 装错 profile 的典型症状就是“插件看不见”。
 
-装完**重启 DSH**（host 半没有热重载）。然后在对话区会出现 **LDW** 标签，
+装完**重启 DSH**（host 半没有热重载）。然后在对话区会出现 **网页版对话** 标签，
 点开就是真实网页版（DeepSeek / 豆包 / 元宝 / Kimi / 通义…），可以直接在里面聊。
 
 > **模型选择器里默认不出现任何 LDW 条目**（`exposeModelsInPicker: false`）。
@@ -1197,7 +1208,11 @@ LDW 必须**全局单例**，并继续用 DSH 自己的 compaction 压上下文�
 
 ## 致谢
 
-本项目的设计思路受益于以下项目，在此致谢：
+本项目的代码、设计与文档来自 **moChen**（[`cv-superding/dsh-webin`](https://github.com/cv-superding/dsh-webin)，Apache-2.0）
+与 [`biezhixiwodainiwanzhangba/dsh-webin`](https://github.com/biezhixiwodainiwanzhangba/dsh-webin)（v0.3.0）的持续维护，
+本仓库只在其上做增量修复，在此向原作者与前任维护者致谢。
+
+设计思路还受益于以下项目：
 
 - [cuckoo-code](https://github.com/wangyongpeng-90/cuckoo-code)（GPL-3.0-only）
 - [dsh-deepseek-web-login](https://github.com/cv-superding/dsh-deepseek-web-login)（Apache-2.0）

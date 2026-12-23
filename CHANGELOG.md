@@ -21,6 +21,13 @@
 现在由设置项 **标签常显**（`hideInactiveTab`，默认 `false`）控制：默认三个标签一直并列显示，
 想省地方的人再打开隐藏。
 
+### 项目归属
+
+仓库迁到自己的项目目录（`F:\AgentWorkspace\_projects\20261223_dsh_webin`），
+版本元数据（`repository` / `bugs` / `homepage`）指向 [`sh-sotech/dsh-webin`](https://github.com/sh-sotech/dsh-webin)；
+README、NOTICE 补全三代来源（原作者 moChen → 前任派生 biezhixiwodainiwanzhangba → 本仓库）与致谢，
+作者署名与提交历史保持原样。
+
 ## v0.3.0
 
 ### 仅桌面版 DSH 可用（本次明确声明）
