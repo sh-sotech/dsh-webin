@@ -1,6 +1,6 @@
 {
   "name": "dsh-webin",
-  "version": "0.3.0",
+  "version": "0.3.1",
   "description": "仅桌面版 DSH（Electron webview 桥）可用。非官方插件：用真实浏览器驱动 chat.deepseek.com / 豆包 等网页版 — 真登录、真打字、真发送，回复从页面 DOM 读出，可作为 DSH 模型 provider。派生自 cv-superding/dsh-webin（Apache-2.0）。",
   "type": "module",
   "main": "./lib/index.js",

@@ -1,3 +1,26 @@
+## v0.3.1
+
+### 修复：非 DeepSeek 平台永远显示「未登录」（腾讯元宝、通义千问等）
+
+登录探测原本只认 DeepSeek 的 `localStorage.userToken` 和 `__appKit_userInfo`，
+其他平台即使登录了也永远判成未登录 —— 快照写不进去（写前先过同一道门），
+于是模型列表里没有它们，发送时直接报 `WEBIN_NOT_LOGGED_IN`。
+
+- `src/shared/providers.ts`：每个内置平台带 `login` 提示（存储键、cookie 名、已登录选择器），
+  DeepSeek 之外的平台按各自站点的真实凭证判断；`validateProvider` 一并校验自定义提示。
+- `src/shared/auth-snapshot.ts`：`snapshotLooksLoggedIn` / `snapshotTextLooksLoggedIn` 接受提示，
+  认 cookie 头与响应式扩展的存储键，仍排除 `null` / `"undefined"` / 明显不是凭证的占位值。
+- `src/client/hook.ts`：`buildProbeScript` 改为分层取证（平台存储键 → 通用 storage → cookie →
+  已登录选择器 / 编辑器就位 / 浏览器指纹），登录页证据只否定「没有强凭证」的情况。
+- `src/host/index.ts`：登录判定在快照之外补一层 cookie 档案（快照因分区是内存态而抓不全时仍能认），
+  并只对当前装配的平台查档案。
+
+### 修复：切到「对话」后「网页版对话」标签消失
+
+旧的 `applyTabHidden(true)` 无条件给非激活标签打 `display:none`，用户以为是插件功能丢了。
+现在由设置项 **标签常显**（`hideInactiveTab`，默认 `false`）控制：默认三个标签一直并列显示，
+想省地方的人再打开隐藏。
+
 ## v0.3.0
 
 ### 仅桌面版 DSH 可用（本次明确声明）

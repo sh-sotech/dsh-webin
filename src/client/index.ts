@@ -19,6 +19,7 @@ import {
   buildSnapshotScript,
   loadSnapshot,
   saveSnapshot,
+  type ProbeHints,
 } from './hook'
 /**
  * 导出页面真实结构 —— 用来**发现**类名，而不是猜。
@@ -152,6 +153,74 @@ function sendHintsFor(p: Provider): {
     ...(p.send.signatures === undefined ? {} : { signatures: p.send.signatures }),
     ...(p.send.vetoes === undefined ? {} : { vetoes: p.send.vetoes }),
   }
+}
+
+/**
+ * 把 Provider 的登录线索转成探针/快照脚本的输入。
+ *
+ * 线索来自 `Provider.login`（`shared/providers.ts`）。没配就返回空对象，
+ * 脚本会退到通用启发式 —— 这正是自定义 provider 也能判登录的原因。
+ */
+function probeHintsFor(p: Provider): ProbeHints {
+  const login = p.login
+  return {
+    ...(login?.storageKeys === undefined ? {} : { storageKeys: login.storageKeys }),
+    ...(login?.cookieNames === undefined ? {} : { cookieNames: login.cookieNames }),
+    ...(login?.signedInSelectors === undefined ? {} : { signedInSelectors: login.signedInSelectors }),
+    ...(login?.loginFormSelectors === undefined ? {} : { loginFormSelectors: login.loginFormSelectors }),
+    ...(login?.authUrlPattern === undefined ? {} : { authUrlPattern: login.authUrlPattern }),
+    inputSelectors: p.input.selectors ?? [],
+  }
+}
+
+/**
+ * 当前页面是不是登录路由。
+ *
+ * 只看 pathname：`?redirect=` 之类的查询串常含 `login`，看全文会误判。
+ */
+function isAuthPageUrl(url: string | undefined, pattern: string | undefined): boolean {
+  if (typeof url !== 'string' || url === '') return false
+  let path = ''
+  try {
+    path = new URL(url).pathname
+  } catch {
+    return false
+  }
+  if (pattern !== undefined && pattern !== '') {
+    try {
+      if (new RegExp(pattern, 'i').test(path)) return true
+    } catch {
+      /* 配置里的正则坏了不致命：继续用内置通用规则 */
+    }
+  }
+  return /(sign[_-]?in|sign[_-]?up|log[_-]?in|register|passport|(^|[^a-z])(sso|auth)([^a-z]|$))/i.test(path)
+}
+
+/**
+ * 让 host 抓一次含 httpOnly 的 cookie 存档（`~/.dsh/webin/cookies/<platform>.json`）。
+ *
+ * ⚠️ 失败是**预期降级**：501 = 纯 node 环境没有 Electron API；
+ * 409 = client 还没上报 partition。两者都不影响页面快照那条恢复路径。
+ */
+function requestCookieArchive(platformId: string, isStopped: () => boolean): void {
+  void fetchJson(`/dsh-webin/api/auth/${encodeURIComponent(platformId)}/cookies`, {
+    method: 'POST',
+  }).then((res) => {
+    if (isStopped() || res === undefined) return
+    if (!res.ok) {
+      console.log('[dsh-webin] cookie 存档跳过', res.status)
+      return
+    }
+    void res
+      .json()
+      .then((j: { count?: number; domain?: string }) => {
+        console.log('[dsh-webin] httpOnly cookie 已存档', {
+          count: j.count ?? 0,
+          domain: j.domain ?? '',
+        })
+      })
+      .catch(() => undefined)
+  })
 }
 
 /** webview 导航 + 吞错（导航失败不算致命：发送脚本自己会报具体错误）。 */
@@ -1309,7 +1378,7 @@ export function LdwHost(): unknown {
               const node = hostRef.current?.querySelector('webview') as GuestElement | null
               if (node === null) return
               /** ⚠️ 带超时 —— 5 秒一次，裸调用会在导航时堆积死掉的 Promise。 */
-              void execJs<string>(node, buildProbeScript(), 8_000).then((r2) => {
+              void execJs<string>(node, buildProbeScript(probeHintsFor(provider)), 8_000).then((r2) => {
                 if (disposed || r2 === EXEC_TIMEOUT) return
                 try {
                   const p2 = JSON.parse(String(r2)) as { loggedIn?: boolean }
@@ -1576,7 +1645,7 @@ export function LdwHost(): unknown {
             if (r === EXEC_TIMEOUT) console.warn('[dsh-webin] hook 注入超时')
             else console.log('[dsh-webin] hook:', provider.id, r)
           })
-          void execJs<string>(element, buildProbeScript(), 10_000).then((raw) => {
+          void execJs<string>(element, buildProbeScript(probeHintsFor(provider)), 10_000).then((raw) => {
             if (disposed) return
             if (raw === EXEC_TIMEOUT) return
             try {
@@ -3808,18 +3877,21 @@ const EARLY_GIVE_UP_MS = 120_000
       const el = hostRef.current?.querySelector('webview') as GuestElement | null
       if (el === null) return
       /** ⚠️ 带超时 —— 这个每 30s 跑一次，裸调用会在导航时堆积死掉的 Promise。 */
-      void execJs<string>(el, buildSnapshotScript(), 10_000)
+      void execJs<string>(el, buildSnapshotScript(probeHintsFor(provider)), 10_000)
         .then(async (raw) => {
           if (stopped) return
           if (raw === EXEC_TIMEOUT) return
           const text = String(raw)
           if (text === '{}' || text === '') return
-          let parsed: { localStorage?: Record<string, string>; cookie?: string; url?: string }
+          let parsed: { localStorage?: Record<string, string>; cookie?: string; url?: string; skipped?: number }
           try {
             parsed = JSON.parse(text) as typeof parsed
           } catch {
             return
           }
+
+          /** 在登录页上抓 cookie 会把半截登录流程的 cookie 存成「有效存档」，跳过。 */
+          const onAuthPage = isAuthPageUrl(parsed.url, provider.login?.authUrlPattern)
 
           /**
            * **只存「确实登录了」的快照。**
@@ -3833,45 +3905,29 @@ const EARLY_GIVE_UP_MS = 120_000
            *
            * 所以必须**解出值**再判断，而不是看键名。
            */
-          if (!snapshotLooksLoggedIn(parsed)) {
-            console.log('[dsh-webin] 当前未登录，跳过快照（不覆盖上次有效快照）')
+          /**
+           * ## ⭐ 先让 host 抓一次**含 httpOnly** 的 cookie（与快照是否通过无关）
+           *
+           * 页面侧的 `document.cookie` 看不见 httpOnly —— 而那正是
+           * 多数平台登录态的载体。host 半跑在 Electron 主进程里，
+           * 能用 `session.fromPartition(partition).cookies` 读到全部。
+           *
+           * ⚠️ 老实现只在「页面快照通过登录门」之后才抓，于是**恰好**在
+           * 页面侧判据失效的平台（元宝等）上永远抓不到 —— 双重失明。
+           * 现在只要不在登录页就抓，host 侧 `isPlatformLoggedIn` 会用它兜底。
+           *
+           * ⚠️ 失败**不影响**页面快照（那是另一条独立的恢复路径）——
+           * 拿不到 electron API 时这里会 501，属于预期降级。
+           */
+          if (!onAuthPage) requestCookieArchive(provider.id, () => stopped)
+
+          if (!snapshotLooksLoggedIn(parsed, provider.login)) {
+            console.log('[dsh-webin] 页面快照没有可用登录态，跳过（不覆盖上次有效快照）')
             return
           }
 
           const ok = await saveSnapshot(text, provider.id)
           if (stopped || !ok) return
-          /**
-           * ## ⭐ 顺便让 host 抓一次**含 httpOnly** 的 cookie
-           *
-           * 页面侧的 `document.cookie` 看不见 httpOnly —— 而那正是
-           * DeepSeek 登录态的载体。host 半跑在 Electron 主进程里，
-           * 能用 `session.fromPartition(partition).cookies` 读到全部。
-           *
-           * partition 名已经由 client 在挂载 webview 时上报过，
-           * 所以这里只需要说一句「现在存」。
-           *
-           * ⚠️ 失败**不影响**页面快照（那是另一条独立的恢复路径）——
-           * 拿不到 electron API 时这里会 501，属于预期降级。
-           */
-          void fetchJson(`/dsh-webin/api/auth/${encodeURIComponent(provider.id)}/cookies`, {
-            method: 'POST',
-          }).then((res) => {
-            if (stopped || res === undefined) return
-            if (!res.ok) {
-              /** 501 = 环境不支持（纯 node）；409 = 还没上报 partition。都不是致命错。 */
-              console.log('[dsh-webin] cookie 存档跳过', res.status)
-              return
-            }
-            void res
-              .json()
-              .then((j: { count?: number; domain?: string }) => {
-                console.log('[dsh-webin] httpOnly cookie 已存档', {
-                  count: j.count ?? 0,
-                  domain: j.domain ?? '',
-                })
-              })
-              .catch(() => undefined)
-          })
           console.log('[dsh-webin] 登录态快照已存入 host', {
             keys: Object.keys(parsed.localStorage ?? {}),
             cookieChars: (parsed.cookie ?? '').length,
@@ -3914,7 +3970,12 @@ const EARLY_GIVE_UP_MS = 120_000
   }, [composerHidden, visible])
 
   /**
-   * 标签栏里的「网页版对话」平时收起。
+   * 标签栏里的「网页版对话」是否收起，由设置项 `hideInactiveTab` 决定。
+   *
+   * ⚠️ 默认**不隐藏**。老实现无条件隐藏非激活标签，用户切回「对话」后
+   * 就再也找不到入口（原话：「切换到对话后，那个网页版对话就看不到了」）——
+   * 他得知道去输入框左边的「+」菜单里翻。隐藏本身是个合理的省地方选项，
+   * 但不该是默认行为。
    *
    * 宿主重渲染会换掉 tab 节点，所以除了首帧还要定时重打标记；
    * 1s 的节奏足够（用户不会在 1s 内被一个多余标签搞糊涂），开销只有一次
@@ -3923,9 +3984,11 @@ const EARLY_GIVE_UP_MS = 120_000
    * 卸载时摘掉样式：插件被停用后标签栏要恢复原样。
    */
   useEffect(() => {
-    applyTabHidden(true)
+    applyTabHidden(currentConfig().hideInactiveTab)
     syncWebinTabMarks()
     const timer = window.setInterval(() => {
+      /** 设置页改完立刻生效，不用重启。 */
+      applyTabHidden(currentConfig().hideInactiveTab)
       syncWebinTabMarks()
     }, 1_000)
     return () => {
@@ -4814,6 +4877,17 @@ const FIELD_GROUPS: { title: string; note: string; fields: FieldSpec[] }[] = [
         label: '在模型选择器里显示网页版模型',
         bool: true,
         hint: '默认关：模型选择器里不列网页版模型，只用「网页版对话」标签打开网页聊天；打开后才会把网页版当模型用。',
+      },
+      /**
+       * 切走后是否隐藏标签。默认关 —— 老实现无条件隐藏，用户切回「对话」
+       * 就找不到「网页版对话」标签了（他原话：「切换到对话后，那个网页版
+       * 对话就看不到了」）。想省地方的用户可以自己打开。
+       */
+      {
+        key: 'hideInactiveTab',
+        label: '切走后隐藏「网页版对话」标签',
+        bool: true,
+        hint: '默认关：标签一直显示，切回「对话」后还能点回来。打开后切走即收起，需要从输入框左边的「+」菜单重新打开。',
       },
       {
         key: 'userOnly',

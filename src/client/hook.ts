@@ -813,85 +813,244 @@ export function buildDeepSeekHook(completionPath: string, stopPath?: string): st
 }
 
 /**
+ * 探针线索：由 provider 带进页面（`Provider.login` 的客户端形状）。
+ *
+ * 每一项都可选 —— 缺了就走通用启发式，所以自定义 provider 也能用。
+ */
+export interface ProbeHints {
+  /** 平台自己的凭证键名（localStorage）。 */
+  storageKeys?: string[]
+  /** 平台自己的凭证 cookie 名。 */
+  cookieNames?: string[]
+  /** 「登录后才会出现」的元素选择器（页面上的用户名/头像）。 */
+  signedInSelectors?: string[]
+  /** 「登录页才有」的元素选择器。 */
+  loginFormSelectors?: string[]
+  /** 登录路由的 pathname 正则（字符串形式，进页面再 `new RegExp`）。 */
+  authUrlPattern?: string
+  /** 输入框选择器 —— 只上报，用作「页面结构像是聊天的」旁证，不当登录证据。 */
+  inputSelectors?: string[]
+}
+
+/**
  * 探针：读当前页面的登录态与指纹。
  *
- * ⚠️ **登录判断不能只看 `userToken` 存在与否**。
- * DeepSeek 未登录时这个 key 也可能在（空串 / `{"value":""}` 包装），
- * 早期版本用 `!!localStorage.getItem('userToken')` 导致登录页也报「已登录」。
+ * ## ⚠️ 这一版修的是「除 DeepSeek 外全平台永远未登录」
  *
- * ⚠️ **也不能因为判据太严而误报未登录** —— 那会让发送循环整个不工作。
- * 所以这里返回**分项证据**，由宿主决定怎么用；`loggedIn` 只是综合结论。
+ * 老实现把正面证据写死成 DeepSeek 的 `userToken` / `__appKit_userInfo`。
+ * 元宝、豆包、Kimi、通义、智谱的登录态根本不在这两个键里 ⇒ 探针永远
+ * `loggedIn:false` ⇒ 快照不落盘 ⇒ host 侧认为平台没登录 ⇒ 模型列表里没有它、
+ * 发送前直接被 `WEBIN_NOT_LOGGED_IN` 拦下。用户实测「元宝明明登了却说未登录」
+ * 就是这条链。
  *
- * 判据（按强度）：
- *   1. `__appKit_userInfo` 里能解出非空 `id` —— 最强的正面证据（登录页不会有）
- *   2. `userToken` 解包后非空
- *   3. 负面证据：URL 在登录路由上 / 页面上有登录表单
+ * 现在的判据分层（任一强证据即可）：
+ *   1. provider 指定的 `storageKeys` / `cookieNames` 里有像凭证的值；
+ *   2. DeepSeek 老判据（保留兼容）；
+ *   3. 通用兜底：localStorage/cookie 里名字像凭证、值也像凭证的项；
+ *   4. `signedInSelectors` 命中。
  *
- * 结论：`loggedIn = 有正面证据 && 无负面证据`；
- * 只有 token 而无 userInfo 时也认（老版本页面可能没有 userInfo）。
+ * 负面证据（登录路由 / 可见登录表单）只在**没有强证据**时才否决 ——
+ * 有些站点登录后仍留着一个「登录」入口，不能因此把已登录判成未登录。
+ *
+ * 返回值仍是**分项证据**，`loggedIn` 只是综合结论，方便诊断。
  */
-export function buildProbeScript(): string {
+export function buildProbeScript(hints: ProbeHints = {}): string {
+  /** 缺省也认这些「登录页专属」控件（账号密码 / 验证码）。 */
+  const loginFormSelectors = ['input[type="password"]', 'input[autocomplete="current-password"]']
+  const payload = {
+    storageKeys: hints.storageKeys ?? [],
+    cookieNames: hints.cookieNames ?? [],
+    signedInSelectors: hints.signedInSelectors ?? [],
+    loginFormSelectors: [...loginFormSelectors, ...(hints.loginFormSelectors ?? [])],
+    authUrlPattern: hints.authUrlPattern ?? '',
+    inputSelectors: hints.inputSelectors ?? [],
+  }
   return `(function () {
   try {
-    // ---- 1) token：新版网页端把 token 存成 AppKit 包装 JSON {"value":"<token>"} ----
-    function unwrap(raw) {
+    var H = ${JSON.stringify(payload)};
+
+    /** 明显的「非凭证」值。 */
+    var DENY = { 'true': 1, 'false': 1, 'null': 1, 'none': 1, 'guest': 1, 'anonymous': 1, 'unknown': 1, 'undefined': 1 };
+
+    /** 「看起来像凭证」：够长、不是非凭证词、不是 JSON 容器。 */
+    function secretLike(value, min) {
+      if (typeof value !== 'string') return '';
+      var s = value.trim();
+      if (s.length < min || s.length < 4) return '';
+      if (DENY[s.toLowerCase()] === 1) return '';
+      if (s.charAt(0) === '{' || s.charAt(0) === '[') return '';
+      return s;
+    }
+
+    function hasId(o) {
+      if (!o || typeof o !== 'object') return false;
+      var keys = ['id', 'uid', 'userId', 'user_id', 'uid_str'];
+      for (var i = 0; i < keys.length; i++) {
+        var v = o[keys[i]];
+        if (typeof v === 'string' && v.trim() !== '' && v.trim() !== '0' && v.trim() !== '-1') return true;
+        if (typeof v === 'number' && v > 0) return true;
+      }
+      return false;
+    }
+
+    function readRaw(key) {
+      try { return localStorage.getItem(key); } catch (e) { return null; }
+    }
+
+    /**
+     * 从一条 localStorage 原始值里取凭证。
+     *
+     * 认三种形状：裸串 / {"value":"<token>"} 包装 / 带 id 的对象
+     * （实测 __appKit_userInfo 是 {"value":{"id":"..."}}，id 嵌在 value 里）。
+     */
+    function credFromRaw(raw) {
       if (typeof raw !== 'string' || raw === '') return '';
       var s = raw.trim();
       if (s.charAt(0) === '{') {
         try {
           var o = JSON.parse(s);
-          if (o && typeof o.value === 'string') s = o.value;
+          if (o && typeof o === 'object') {
+            if (typeof o.value === 'string') s = o.value;
+            else if (o.value && typeof o.value === 'object' && hasId(o.value)) return 'id';
+            else if (hasId(o)) return 'id';
+            else s = '';
+          }
         } catch (e) { return ''; }
       }
-      if (s.length >= 2 && s.charAt(0) === '"' && s.charAt(s.length - 1) === '"') s = s.slice(1, -1);
-      return s;
+      if (typeof s === 'string' && s.length >= 2 && s.charAt(0) === '"' && s.charAt(s.length - 1) === '"') s = s.slice(1, -1);
+      return secretLike(s, 1) !== '' ? 'token' : '';
     }
 
-    var raw = null;
-    try { raw = localStorage.getItem('userToken'); } catch (e) {}
-    var token = unwrap(raw);
+    function findStorage(keys) {
+      if (!keys || !keys.length) return '';
+      for (var i = 0; i < keys.length; i++) {
+        if (credFromRaw(readRaw(keys[i])) !== '') return keys[i];
+      }
+      return '';
+    }
 
-    // ---- 2) userInfo.id：最强的正面证据 ----
-    //
-    // ⚠️ 真实存储形状（实测自 ~/.dsh/webin/auth/default.json）：
-    //     {"value":{"id":"b3a51eb9-..."},"__version":"0"}
-    // id 是**嵌在 value 里**的，不是顶层字段。早期版本只看顶层 parsed.id，
-    // 于是明明登录了却报 hasUserId:false。这里两种形状都认。
-    var userId = '';
-    try {
-      var uiRaw = localStorage.getItem('__appKit_userInfo');
-      if (typeof uiRaw === 'string' && uiRaw !== '') {
-        var ui = JSON.parse(uiRaw);
-        if (ui && typeof ui === 'object') {
-          if (ui.value && typeof ui.value === 'object' && typeof ui.value.id === 'string') {
-            userId = ui.value.id;          // 实际形状
-          } else if (typeof ui.id === 'string') {
-            userId = ui.id;                // 兼容扁平形状
+    /**
+     * 兜底扫描 localStorage：名字像凭证 + 值也像凭证。最多报 5 个，避免报告过大。
+     */
+    function scanStorage() {
+      var hits = [];
+      var nameRx = /(token|session|passport|ticket|credential|uid|skey|user_?id|userinfo|(^|[_.-])(auth|user)([_.-]|$))/i;
+      try {
+        for (var i = 0; i < localStorage.length; i++) {
+          var k = localStorage.key(i);
+          if (k === null || !nameRx.test(k)) continue;
+          if (credFromRaw(readRaw(k)) !== '') {
+            hits.push(k);
+            if (hits.length >= 5) break;
           }
         }
+      } catch (e) {}
+      return hits;
+    }
+
+    /** 同 scanStorage，扫 cookie：平台指定名字优先，其次通用名字。 */
+    function cookieScan(wanted) {
+      var out = { platform: '', generic: '' };
+      var want = {};
+      for (var i = 0; i < wanted.length; i++) want[String(wanted[i]).toLowerCase()] = 1;
+      try {
+        var parts = String(document.cookie || '').split(';');
+        for (var j = 0; j < parts.length; j++) {
+          var eq = parts[j].indexOf('=');
+          if (eq <= 0) continue;
+          var name = parts[j].slice(0, eq).trim();
+          var value = parts[j].slice(eq + 1).trim();
+          if (name === '' || value === '') continue;
+          var lname = name.toLowerCase();
+          if (out.platform === '' && want[lname] === 1 && secretLike(value, 1) !== '') out.platform = name;
+          if (out.generic === '' && /(session|token|auth|uid|user|passport|ticket|skey|sid|uuid|uin)/i.test(name) && secretLike(value, 8) !== '') out.generic = name;
+        }
+      } catch (e) {}
+      return out;
+    }
+
+    function visible(el) {
+      try {
+        if (!el || !el.getBoundingClientRect) return false;
+        var r = el.getBoundingClientRect();
+        if (r.width <= 0 || r.height <= 0) return false;
+        var st = window.getComputedStyle(el);
+        if (!st) return true;
+        return st.visibility !== 'hidden' && st.display !== 'none' && st.opacity !== '0';
+      } catch (e) { return false; }
+    }
+
+    /** 返回第一个可见命中的选择器（没命中回空串，便于当证据上报）。 */
+    function anyVisible(list) {
+      if (!list || !list.length) return '';
+      for (var i = 0; i < list.length; i++) {
+        var els = null;
+        try { els = document.querySelectorAll(list[i]); } catch (e) { continue; }
+        for (var j = 0; j < els.length; j++) {
+          if (visible(els[j])) return list[i];
+        }
+      }
+      return '';
+    }
+
+    // ---- 1) DeepSeek 老判据（保留，兼容已有快照与老页面） ----
+    var rawToken = readRaw('userToken');
+    var hasToken = credFromRaw(rawToken) !== '';
+    var hasUserId = false;
+    try {
+      var uiRaw = readRaw('__appKit_userInfo');
+      if (typeof uiRaw === 'string' && uiRaw !== '') {
+        var ui = JSON.parse(uiRaw);
+        var uiVal = ui && typeof ui === 'object' && 'value' in ui ? ui.value : ui;
+        hasUserId = hasId(uiVal);
       }
     } catch (e) {}
 
     // ---- 3) 负面证据 ----
     var href = location.href;
-    var onAuthRoute = /\\/(sign_in|sign_up|login|register)/i.test(href);
+    var path = '';
+    try { path = String(location.pathname || ''); } catch (e) {}
+    var onAuthRoute = /(sign[_-]?in|sign[_-]?up|log[_-]?in|register|passport|(^|[^a-z])(sso|auth)([^a-z]|$))/i.test(path);
+    if (!onAuthRoute && H.authUrlPattern) {
+      try { onAuthRoute = new RegExp(H.authUrlPattern, 'i').test(path); } catch (e) {}
+    }
 
     var hasLoginForm = false;
     try {
-      var ph = document.querySelector('input[placeholder*="手机号"], input[placeholder*="phone"], input[type="tel"]');
-      var btns = document.querySelectorAll('button, div[role="button"]');
-      var hasSendCode = false;
-      var hasLoginBtn = false;
-      for (var i = 0; i < btns.length; i++) {
-        var t = (btns[i].textContent || '').trim();
-        if (t === '发送验证码' || t === '获取验证码') hasSendCode = true;
-        if (t === '登录' || t === '登 录') hasLoginBtn = true;
+      if (anyVisible(H.loginFormSelectors) !== '') hasLoginForm = true;
+      if (!hasLoginForm) {
+        // 手机号/邮箱 + 验证码按钮 = 正在登录页。
+        // 只看输入框不够：聊天页也可能有手机号形状的输入。
+        if (anyVisible(['input[placeholder*="手机号"]', 'input[placeholder*="邮箱"]', 'input[placeholder*="phone"]', 'input[type="tel"]']) !== '') {
+          var codeBtns = document.querySelectorAll('button, div[role="button"], span[role="button"]');
+          for (var i = 0; i < codeBtns.length; i++) {
+            if (!visible(codeBtns[i])) continue;
+            var t = String(codeBtns[i].textContent || '').trim();
+            if (t === '发送验证码' || t === '获取验证码') { hasLoginForm = true; break; }
+          }
+        }
       }
-      hasLoginForm = !!ph || hasSendCode || hasLoginBtn;
+      if (!hasLoginForm) {
+        var loginBtns = document.querySelectorAll('button, div[role="button"], a[role="button"]');
+        for (var k = 0; k < loginBtns.length; k++) {
+          if (!visible(loginBtns[k])) continue;
+          var t2 = String(loginBtns[k].textContent || '').trim();
+          if (t2 === '登录' || t2 === '登 录' || t2 === 'Sign in' || t2 === 'Log in') { hasLoginForm = true; break; }
+        }
+      }
     } catch (e) {}
 
-    var hasPositive = userId !== '' || token !== '';
-    var loggedIn = hasPositive && !onAuthRoute && !hasLoginForm;
+    // ---- 2) 多平台正面证据 ----
+    var platformKey = findStorage(H.storageKeys);
+    var storageHits = scanStorage();
+    var cookieHits = cookieScan(H.cookieNames);
+    var signedInHit = anyVisible(H.signedInSelectors);
+    var composer = anyVisible(H.inputSelectors);
+
+    /** 强证据：任何一条都足以压过「页面上有登录按钮」。 */
+    var strongCred = hasToken || hasUserId || platformKey !== '';
+    var hasPositive = strongCred || storageHits.length > 0 || cookieHits.platform !== '' || cookieHits.generic !== '' || signedInHit !== '';
+    var loggedIn = hasPositive && !onAuthRoute && !(hasLoginForm && !strongCred);
 
     var brands = [];
     try {
@@ -902,12 +1061,16 @@ export function buildProbeScript(): string {
 
     return JSON.stringify({
       loggedIn: loggedIn,
-      hasUserId: userId !== '',
-      userIdLength: userId.length,
-      tokenLength: token.length,
-      tokenRawLength: typeof raw === 'string' ? raw.length : 0,
+      hasPositive: hasPositive,
+      hasUserId: hasUserId,
+      tokenLength: typeof rawToken === 'string' ? rawToken.length : 0,
       onAuthRoute: onAuthRoute,
       hasLoginForm: hasLoginForm,
+      platformKey: platformKey,
+      storageHits: storageHits,
+      cookieHits: cookieHits,
+      signedInHit: signedInHit,
+      composer: composer,
       ua: navigator.userAgent,
       hasElectron: navigator.userAgent.indexOf('Electron') !== -1,
       webdriver: navigator.webdriver,
@@ -2080,25 +2243,38 @@ export function buildScrapeScript(): string {
  * 这里把能救的东西救出来存到 host 侧，下次启动回写。
  * ⚠️ **局限**：`httpOnly` cookie 读不到（`document.cookie` 看不见它们）。
  */
-export function buildSnapshotScript(): string {
+export function buildSnapshotScript(hints: ProbeHints = {}): string {
   return `(function () {
   try {
+    var WANTED = ${JSON.stringify(hints.storageKeys ?? [])};
+    var want = {};
+    for (var w = 0; w < WANTED.length; w++) want[String(WANTED[w])] = 1;
+    /**
+     * 名字像登录态的键。老实现只认 userToken / appKit / hif_，
+     * 结果元宝等平台的键一个都存不下来 —— 与探针是同一个根因。
+     */
+    var nameRx = /(token|session|passport|ticket|credential|uid|skey|user_?id|userinfo|appkit|hif_|(^|[_.-])(auth|user)([_.-]|$))/i;
     var ls = {};
+    var skipped = 0;
+    var MAX_VALUE = 16384;
     for (var i = 0; i < localStorage.length; i++) {
       var k = localStorage.key(i);
       if (k === null) continue;
-      // 只存可能承载登录态 / 会话的键，避免把无关缓存也搬走
-      if (k === 'userToken' || k.indexOf('userToken') !== -1 ||
-          k.indexOf('appKit') !== -1 || k.indexOf('hif_') !== -1 ||
-          k.indexOf('__appKit') !== -1) {
-        ls[k] = localStorage.getItem(k);
-      }
+      // 平台指定键名优先；其余只收「名字像登录态」的键，避免把无关缓存也搬走
+      if (want[k] !== 1 && !nameRx.test(k)) continue;
+      var v = null;
+      try { v = localStorage.getItem(k); } catch (e) { continue; }
+      if (typeof v !== 'string') continue;
+      // 单个值过大就不搬：没谁用 16KB 的凭证，但页面缓存能有几 MB
+      if (v.length > MAX_VALUE) { skipped++; continue; }
+      ls[k] = v;
     }
     return JSON.stringify({
       localStorage: ls,
       cookie: (function () { try { return document.cookie; } catch (e) { return ''; } })(),
       url: location.href,
-      at: Date.now()
+      at: Date.now(),
+      skipped: skipped
     });
   } catch (e) {
     return '{}';

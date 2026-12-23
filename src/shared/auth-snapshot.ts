@@ -11,12 +11,12 @@
  *   - client 认为已登录存了快照、host 认为没登录 ⇒ 模型一会儿有一会儿没有
  *   - host 认为已登录、client 认为没登录 ⇒ 模型可选但发不出去
  *
- * ## 判断依据（实测）
+ * ## 判据分两层
+ *
+ * ### 第一层：DeepSeek 的老判据（保留，不能动）
  *
  * DeepSeek 未登录时**也会写 `userToken` 键**，值是 `{"value":null,"__version":"0"}`。
- * 所以不能看键是否存在，必须**解出值**再判断。
- *
- * 实测的未登录快照形态：
+ * 所以不能看键是否存在，必须**解出值**再判断。实测的未登录快照形态：
  *
  *     userToken        = {"value":null,"__version":"0"}
  *     __appKit_userInfo= {"value":{"id":null}}
@@ -24,12 +24,50 @@
  *
  * 已登录时 `userToken` 是非空字符串（可能被 `{"value":"<token>"}` 包一层），
  * 且 `__appKit_userInfo.value.id` 是 UUID。
+ *
+ * ### 第二层：其它平台（新增）
+ *
+ * 原实现只认上面两个键 ⇒ 元宝/豆包/Kimi/千问/清言**永远判未登录**
+ * （实测：`~/.dsh/webin/auth/` 里只有 `deepseek.json`，从没写出 `hunyuan.json`）。
+ *
+ * 每个 provider 可以带一份 `login` 线索（`Provider.login`）：
+ *   - `storageKeys`：该平台已知的 localStorage 键
+ *   - `cookieNames`：该平台已知的 cookie 名
+ *   - `signedInSelectors`：只有登录后页面才有的元素（探针用）
+ *   - `authUrlPattern` / `loginFormSelectors`：登录页特征（探针用）
+ *
+ * 线索缺失时退到**通用启发式**：任何名字像凭据的键/ cookie，只要值是
+ * 非空且不像占位符，就认为「有凭据」。宁可宽松（false positive 只是多列一个
+ * 模型），**不能太严** —— 太严会让可用平台整个不可选，正是本次要修的缺陷。
  */
+
+/**
+ * 单个平台的登录线索。
+ *
+ * 全部可选；缺项自动退到通用启发式。自定义 provider 也可以写这段
+ * （设置页贴 JSON 时带上 `login` 即可）。
+ */
+export interface LoginHints {
+  /** 该平台承载登录态的 localStorage 键（值会按 AppKit 包装解包）。 */
+  storageKeys?: string[]
+  /** 该平台承载登录态的 cookie 名（大小写不敏感）。 */
+  cookieNames?: string[]
+  /** 只有已登录页面才渲染的元素选择器。 */
+  signedInSelectors?: string[]
+  /** 登录页 URL 的正则源。 */
+  authUrlPattern?: string
+  /** 只有登录页才渲染的元素选择器。 */
+  loginFormSelectors?: string[]
+}
 
 /** 快照的最小形状。 */
 export interface AuthSnapshotLike {
   localStorage?: Record<string, string>
+  /** `document.cookie` 原文（看不到 httpOnly，但能覆盖一部分站点）。 */
+  cookie?: string
   url?: string
+  /** 页面探针的结论（新版快照会带；旧的没有）。 */
+  probe?: { loggedIn?: boolean }
 }
 
 /**
@@ -62,16 +100,107 @@ export function unwrapAppKit(raw: string | undefined): unknown {
   }
 }
 
+/** 名字像凭据的 localStorage 键（通用启发式，大小写不敏感）。 */
+const GENERIC_STORAGE_KEY =
+  /(token|session|passport|ticket|credential|uid|skey|user_?id|userinfo|(^|[_.-])(auth|user)([_.-]|$))/i
+
+/** 名字像凭据的 cookie（通用启发式）。 */
+const GENERIC_COOKIE_NAME = /(session|token|auth|uid|user|passport|ticket|skey|sid|uuid|uin)/i
+
+/** 显式凭据键允许的最短值（用户名/数字 id 也可能很短）。 */
+const MIN_EXPLICIT_SECRET = 1
+/** 通用启发式要求的长度：避免把 `true` / `guest` 这类占位值当凭据。 */
+const MIN_GENERIC_SECRET = 5
+/** cookie 值通常更长（session id）。 */
+const MIN_GENERIC_COOKIE = 8
+
+/** 明显是「未登录」占位符的值，不能算凭据。 */
+const NOT_A_SECRET = new Set([
+  'true',
+  'false',
+  'null',
+  'undefined',
+  'none',
+  'guest',
+  'anonymous',
+  'unknown',
+  '0',
+  '-1',
+])
+
+/** 字符串值是否像一份真凭据（非空、不太短、不是占位符）。 */
+function secretLike(raw: unknown, min: number): boolean {
+  if (typeof raw !== 'string') return false
+  const trimmed = raw.trim()
+  if (trimmed.length < min) return false
+  return !NOT_A_SECRET.has(trimmed.toLowerCase())
+}
+
+/** 对象里是否带 id 类字段（`userInfo` 这类包装的常见形状）。 */
+function hasIdentifyingField(value: unknown): boolean {
+  if (value === null || typeof value !== 'object') return false
+  const record = value as Record<string, unknown>
+  for (const key of ['id', 'uid', 'userId', 'user_id', 'uid_str']) {
+    const field = record[key]
+    if (secretLike(field, MIN_EXPLICIT_SECRET)) return true
+    if (typeof field === 'number' && field > 0) return true
+  }
+  return false
+}
+
+/**
+ * 解包后的 localStorage 值是否像登录凭据。
+ *
+ * 认三种形状：裸字符串（token）、`{"value":"..."}` 包装、
+ * `{"value":{"id":"..."}}` 或扁平 `{"id":"..."}`（用户信息）。
+ */
+function storageValueLooksLikeLogin(raw: string | undefined): boolean {
+  if (typeof raw !== 'string' || raw.trim() === '') return false
+  const value = unwrapAppKit(raw)
+  if (typeof value === 'string') return secretLike(value, MIN_GENERIC_SECRET)
+  if (typeof value === 'number') return value > 0
+  return hasIdentifyingField(value)
+}
+
+/**
+ * cookie 串里是否有像登录凭据的条目。
+ *
+ * @param cookie - `document.cookie` 或由 `name=value` 拼出来的片段
+ * @param names - 该平台已知的 cookie 名（给了就额外按名匹配；通用启发式仍生效）
+ */
+export function cookieHasCredential(cookie: string | undefined, names?: readonly string[]): boolean {
+  if (typeof cookie !== 'string' || cookie.trim() === '') return false
+  const wanted = new Set((names ?? []).map((n) => n.toLowerCase()))
+  for (const piece of cookie.split(';')) {
+    const eq = piece.indexOf('=')
+    if (eq <= 0) continue
+    const name = piece.slice(0, eq).trim().toLowerCase()
+    const value = piece.slice(eq + 1).trim()
+    if (name === '' || value === '') continue
+    if (wanted.has(name) && secretLike(value, MIN_EXPLICIT_SECRET)) return true
+    if (GENERIC_COOKIE_NAME.test(name) && secretLike(value, MIN_GENERIC_COOKIE)) return true
+  }
+  return false
+}
+
 /**
  * 这份快照看起来「确实登录了」吗？
  *
  * 判据（任一成立即算已登录）：
- *   - `userToken` 解包后是非空字符串
- *   - `__appKit_userInfo` 解包后 `.id` 是非空字符串
+ *   1. DeepSeek 老判据：`userToken` 解包后是非空字符串，或
+ *      `__appKit_userInfo` 解包后 `.id` 是非空字符串
+ *   2. provider 显式列出的 `storageKeys` 里有一个像凭据
+ *   3. provider 显式列出的 `cookieNames` 命中
+ *   4. 通用启发式：任何名字像凭据的 localStorage 键 / cookie 有像凭据的值
+ *   5. 页面探针自己判定 `loggedIn === true`（探针已经过负面证据过滤）
+ *
+ * ⚠️ 只认**正面**证据：`probe.loggedIn === false` **不会**否决上面的凭据判据 ——
+ * 探针是启发式的，误报未登录正是本次要修的缺陷（否则快照永远写不出来）。
  */
-export function snapshotLooksLoggedIn(snapshot: AuthSnapshotLike): boolean {
+export function snapshotLooksLoggedIn(snapshot: AuthSnapshotLike, hints?: LoginHints): boolean {
   const ls = snapshot.localStorage ?? {}
 
+  // ---- 1) DeepSeek 老判据（保持原样，不能收紧） ----
   const token = unwrapAppKit(ls.userToken)
   if (typeof token === 'string' && token.trim() !== '') return true
 
@@ -81,6 +210,24 @@ export function snapshotLooksLoggedIn(snapshot: AuthSnapshotLike): boolean {
     if (typeof id === 'string' && id.trim() !== '') return true
   }
 
+  // ---- 2) provider 显式 localStorage 键 ----
+  for (const key of hints?.storageKeys ?? []) {
+    if (storageValueLooksLikeLogin(ls[key])) return true
+  }
+
+  // ---- 3) 平台 cookie ----
+  if (cookieHasCredential(snapshot.cookie, hints?.cookieNames)) return true
+
+  // ---- 4) 通用启发式 ----
+  for (const key of Object.keys(ls)) {
+    if (!GENERIC_STORAGE_KEY.test(key)) continue
+    if (storageValueLooksLikeLogin(ls[key])) return true
+  }
+  if (cookieHasCredential(snapshot.cookie)) return true
+
+  // ---- 5) 探针结论（只认 true） ----
+  if (snapshot.probe?.loggedIn === true) return true
+
   return false
 }
 
@@ -89,12 +236,12 @@ export function snapshotLooksLoggedIn(snapshot: AuthSnapshotLike): boolean {
  *
  * 坏 JSON 一律视为「未登录」而不是崩溃 —— 配置文件坏了不能让插件挂掉。
  */
-export function snapshotTextLooksLoggedIn(text: string | undefined): boolean {
+export function snapshotTextLooksLoggedIn(text: string | undefined, hints?: LoginHints): boolean {
   if (typeof text !== 'string' || text.trim() === '') return false
   try {
     const parsed = JSON.parse(text) as AuthSnapshotLike
     if (parsed === null || typeof parsed !== 'object') return false
-    return snapshotLooksLoggedIn(parsed)
+    return snapshotLooksLoggedIn(parsed, hints)
   } catch {
     return false
   }

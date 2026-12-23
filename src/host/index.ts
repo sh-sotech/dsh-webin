@@ -40,7 +40,7 @@ import type { IncomingMessage, ServerResponse } from 'node:http'
 import { createAdapter, JobQueue, routeFor, ROUTE_PREFIX } from './adapter'
 import type { CursorStore, SessionCursor } from './adapter'
 import { DEFAULT_PROVIDER_ID, ProviderRegistry } from '../shared/providers'
-import { snapshotTextLooksLoggedIn } from '../shared/auth-snapshot'
+import { cookieHasCredential, snapshotTextLooksLoggedIn, type LoginHints } from '../shared/auth-snapshot'
 import {
   cookieApiAvailable,
   diagnoseElectron,
@@ -94,9 +94,55 @@ function snapshotPath(slot: string): string {
 }
 
 /**
+ * 当前活跃的 provider 注册表（`apply()` 里赋值）。
+ *
+ * 登录判据要按平台取 `Provider.login` 线索 —— 老实现只认 DeepSeek 的两个键，
+ * 于是其余平台永远判未登录。注册表是模块级单例，这里只留一个引用。
+ */
+let activeRegistry: ProviderRegistry | undefined
+
+/** 取某平台的登录线索（注册表里没有就返回 undefined，退回通用启发式）。 */
+function loginHintsFor(platform: string): LoginHints | undefined {
+  const provider = activeRegistry?.all().find((p) => p.id === platform)
+  return provider?.id === platform ? provider.login : undefined
+}
+
+/**
+ * cookie 存档里有没有登录凭据。
+ *
+ * ⚠️ 这是页面快照判据失效时的**兜底**：httpOnly cookie 用 `document.cookie`
+ * 读不到，所以永远进不了页面快照；而它们恰恰是多数平台真正的登录态载体。
+ * 读不到存档、存档为空、全部过期都返回 false。
+ */
+function cookieArchiveLooksLoggedIn(platform: string, hints: LoginHints | undefined): boolean {
+  try {
+    const archive = loadCookieArchive(stateRoot(), platform)
+    if (archive === undefined) return false
+    const now = Date.now() / 1000
+    for (const cookie of archive.cookies ?? []) {
+      // 过期的不算（expirationDate 是秒；0/缺省 = session cookie，照样可能有效）
+      if (
+        typeof cookie.expirationDate === 'number' &&
+        cookie.expirationDate > 0 &&
+        cookie.expirationDate < now
+      ) {
+        continue
+      }
+      if (cookieHasCredential(`${cookie.name}=${cookie.value}`, hints?.cookieNames)) return true
+    }
+  } catch {
+    return false
+  }
+  return false
+}
+
+/**
  * 某个平台「已登录」吗？
  *
- * ## 判据：快照存在**且**快照里确实有登录凭据
+ * ## 判据（依次尝试）
+ *
+ *   1. 登录快照存在**且**快照里确实有该平台的登录凭据；
+ *   2. 否则看 cookie 存档里有没有像凭证的 httpOnly cookie。
  *
  * 为什么不看「浏览器在线」：那样重启 DSH 后、用户还没切到 LDW 标签时，
  * 模型会从选择器里消失 —— 用户会以为插件坏了。
@@ -110,13 +156,14 @@ function snapshotPath(slot: string): string {
  * 未登录时页面也会写 `userToken={"value":null}`，那种快照不算登录。
  */
 function isPlatformLoggedIn(platform: string): boolean {
+  const hints = loginHintsFor(platform)
   try {
     const path = snapshotPath(platform)
-    if (!existsSync(path)) return false
-    return snapshotTextLooksLoggedIn(readFileSync(path, 'utf8'))
+    if (existsSync(path) && snapshotTextLooksLoggedIn(readFileSync(path, 'utf8'), hints)) return true
   } catch {
-    return false
+    /* 快照读坏了不致命：继续看 cookie 存档 */
   }
+  return cookieArchiveLooksLoggedIn(platform, hints)
 }
 
 /**
@@ -578,6 +625,11 @@ export async function apply(ctx: {
   // 再次启用时撞上 `webserver: duplicate prefix route "/dsh-webin/api"` 而激活失败
   // （实测踩过）。adapter 同理，重复注册会抛 "provider already registered"。
   const registry = new ProviderRegistry()
+  /**
+   * 让模块级的登录判据（`isPlatformLoggedIn`）能拿到各平台的 `login` 线索。
+   * 注册表本身由 provider 路由同步流程管理；这里只暴露引用。
+   */
+  activeRegistry = registry
   const queue = new JobQueue()
   /**
    * ## 端到端自测：直接往队列塞一个任务，看 client 能不能跑完整条链路

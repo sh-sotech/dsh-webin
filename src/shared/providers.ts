@@ -24,6 +24,8 @@
  * 与登录态快照同一套存储，跨重启存活。
  */
 
+import type { LoginHints } from './auth-snapshot'
+
 /** 输入框/按钮的候选定位策略。 */
 export interface ElementHints {
   /** 语义选择器（按优先级）。命中即用。 */
@@ -82,6 +84,20 @@ export interface Provider {
   /** 思考档位（可选）。 */
   reasoningEfforts?: Array<{ id: string; name: string }>
   defaultReasoningEffort?: string
+
+  /**
+   * 登录判据线索（可选）。
+   *
+   * ## 为什么每个平台都要有
+   *
+   * 老实现把登录判断硬编码成 DeepSeek 的 `userToken` / `__appKit_userInfo`
+   * （见 `shared/auth-snapshot.ts`），结果**除 DeepSeek 外全部平台永远判未登录**：
+   * 快照写不出来 ⇒ host 侧 `loggedInPlatforms` 没有它 ⇒ `listModels()` 跳过它
+   * ⇒ 发送前直接被登录门拦下（`WEBIN_NOT_LOGGED_IN`）。元宝实测就卡在这。
+   *
+   * 缺项时退到通用启发式，所以自定义 provider 不写这段也能用。
+   */
+  login?: LoginHints
 }
 
 // ---------------------------------------------------------------------------
@@ -144,6 +160,10 @@ const DEEPSEEK: Provider = {
   maxOutputTokens: 32_768,
   reasoningEfforts: [{ id: 'medium', name: '思考' }],
   defaultReasoningEffort: 'medium',
+  login: {
+    storageKeys: ['userToken', '__appKit_userInfo'],
+    authUrlPattern: 'sign[_-]?in|sign[_-]?up|log[_-]?in|register',
+  },
 }
 
 /**
@@ -228,6 +248,59 @@ export const BUILTIN_PROVIDERS: Provider[] = [DEEPSEEK, QWEN,
 /** 默认 provider（首个内置项）。 */
 export const DEFAULT_PROVIDER_ID = DEEPSEEK.id
 
+/**
+ * 各内置平台的登录线索。
+ *
+ * 单独列成一张表，而不是往上面那几行压缩 JSON 里塞 ——
+ * 一行 JSON 已经很难读，再塞嵌套对象会变成没人敢动的黑盒。
+ *
+ * ⚠️ 这些名字来自各站点的公开前端行为，站点改版可能变化。
+ * 它们只是「额外加分项」：通用启发式（`auth-snapshot.ts`）也在跑，
+ * 所以名字过时不会立刻把平台判死。想知道真实值就用「诊断」导出的快照看一眼。
+ */
+const BUILTIN_LOGIN_HINTS: Record<string, LoginHints> = {
+  deepseek: {
+    storageKeys: ['userToken', '__appKit_userInfo'],
+    authUrlPattern: 'sign[_-]?in|sign[_-]?up|log[_-]?in|register',
+  },
+  qwen: {
+    cookieNames: ['login_aliyunid_ticket', 'login_aliyunid_pk', 'login_aliyunid_csrf', 'xlly_s', 'cna'],
+    authUrlPattern: 'login|passport|sign[_-]?in',
+  },
+  doubao: {
+    cookieNames: ['sessionid', 'sessionid_ss', 'sid_tt', 'sid_guard', 'passport_csrf_token', 'ttwid', 'odin_tt'],
+    storageKeys: ['user_info', 'userInfo', 'user_id'],
+    authUrlPattern: 'login|passport|sso',
+  },
+  hunyuan: {
+    /** 元宝（腾讯）：`hy_token` / `hy_user` 是登录后才有的一组 cookie。 */
+    cookieNames: ['hy_token', 'hy_user', 'yuanbao_token', 'yuanbao_user'],
+    storageKeys: ['userInfo', 'user_info', 'hy_user'],
+    authUrlPattern: 'login|passport|sso',
+  },
+  kimi: {
+    cookieNames: ['kimi_session_token', 'access_token', 'refresh_token', 'kimi_token', '_kimi_session'],
+    storageKeys: ['access_token', 'refresh_token', 'kimi_token', 'userInfo', 'user_info'],
+    authUrlPattern: 'login|sign[_-]?in|sign[_-]?up|passport',
+  },
+  chatglm: {
+    cookieNames: ['chatglm_refresh_token', 'chatglm_access_token', 'chatglm_user_id', 'chatglm_token'],
+    storageKeys: ['chatglm_refresh_token', 'chatglm_access_token', 'userInfo', 'user_info', 'token'],
+    authUrlPattern: 'login|sign[_-]?in|passport',
+  },
+}
+
+/**
+ * 把登录线索挂到内置表上。
+ *
+ * 用「没有就补」而不是「覆盖」—— 将来某个内置项自己写了 `login`，以它为准。
+ */
+for (const provider of BUILTIN_PROVIDERS) {
+  if (provider.login !== undefined) continue
+  const hints = BUILTIN_LOGIN_HINTS[provider.id]
+  if (hints !== undefined) provider.login = hints
+}
+
 // ---------------------------------------------------------------------------
 // 注册表
 // ---------------------------------------------------------------------------
@@ -267,6 +340,29 @@ export function validateProvider(p: unknown): string | null {
   }
   if (typeof o.contextWindow !== 'number' || o.contextWindow <= 0) return 'contextWindow 必须是正数'
   if (typeof o.maxOutputTokens !== 'number' || o.maxOutputTokens <= 0) return 'maxOutputTokens 必须是正数'
+  /** 登录线索：字段类型与正则都要先校验，否则运行期才炸。 */
+  const login = o.login as LoginHints | undefined
+  if (login !== undefined && login !== null) {
+    if (typeof login !== 'object') return 'login 必须是对象'
+    const hints = login as Record<string, unknown>
+    for (const field of ['storageKeys', 'cookieNames', 'signedInSelectors', 'loginFormSelectors']) {
+      const list = hints[field]
+      if (list === undefined) continue
+      if (!Array.isArray(list) || list.some((item) => typeof item !== 'string' || item === '')) {
+        return `login.${field} 必须是非空字符串数组`
+      }
+    }
+    if (hints.authUrlPattern !== undefined) {
+      if (typeof hints.authUrlPattern !== 'string' || hints.authUrlPattern === '') {
+        return 'login.authUrlPattern 必须是非空字符串'
+      }
+      try {
+        void new RegExp(hints.authUrlPattern)
+      } catch {
+        return 'login.authUrlPattern 不是合法正则'
+      }
+    }
+  }
   // 编译所有正则，避免运行期才炸
   for (const [src] of send.signatures ?? []) {
     try {
