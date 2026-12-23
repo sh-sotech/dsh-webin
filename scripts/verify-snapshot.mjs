@@ -108,8 +108,9 @@ check(
 console.log('\n[2] 有效登录态（必须判为已登录）')
 check(
   'userToken 非空',
+  /** 合成样本 —— 判据只看「解包后是不是非空字符串」，不需要也不应该用真实令牌。 */
   snapshotLooksLoggedIn({
-    localStorage: { userToken: wrap('QoM8CcRUzgH/gtKWVe/Off35y7rQZAiY45dkBapHNbLn5sKWcNJhrhfeewRe2M1B') },
+    localStorage: { userToken: wrap('synthetic-user-token-for-unit-test-0123456789') },
   }),
   true,
 )

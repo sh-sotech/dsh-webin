@@ -23,7 +23,18 @@
  * ⚠️ 这会**真的往你的 DeepSeek 网页版发一条消息**。用最小的提示词。
  */
 const BASE = 'http://127.0.0.1:19387'
-const TOKEN = 'ueMERfrc9WvsZbW8w78KbR_rOGYGx_IFxOSdwCqrupE'
+/**
+ * ⚠️ 令牌只从环境变量来 —— 这一行原来写死过一串真实的 DSH 接口令牌（已从仓库
+ * 移除并轮换）。这个脚本会**真的往网页版发消息**，更不能拿着占位值去打：
+ * 没配就明确跳过，退出码 2（区别于「测试失败」的 1）。
+ */
+const TOKEN = (process.env.DSH_WEBIN_TOKEN ?? process.env.DSH_WEBIN_SECRET ?? '').trim()
+if (TOKEN === '') {
+  console.log('SKIP 未配置 DSH_WEBIN_TOKEN（或 DSH_WEBIN_SECRET），端到端回显测试未执行。')
+  console.log('     令牌来源见 README「Bearer <secret>」一节。用法：')
+  console.log('       $env:DSH_WEBIN_TOKEN = "<当前 DSH 的接口令牌>"; node scripts/e2e-echo.mjs')
+  process.exit(2)
+}
 const h = { authorization: `Bearer ${TOKEN}` }
 
 async function api(path, init) {
@@ -43,6 +54,10 @@ console.log('=== 端到端回显测试 ===\n')
 
 console.log('[1] 前置检查')
 const st = await api('/dsh-webin/api/status')
+if (st.status === 401 || st.status === 403) {
+  console.log(`\n❌ 令牌缺失或失效（HTTP ${st.status}）—— DSH_WEBIN_TOKEN 不是当前运行实例的令牌。`)
+  process.exit(1)
+}
 const clients = st.body.clients ?? {}
 console.log(`  client 在线: ${clients.online}  loggedIn: ${clients.loggedIn}  hasGuest: ${clients.detail?.[0]?.hasGuest}`)
 if ((clients.online ?? 0) === 0) {

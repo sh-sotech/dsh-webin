@@ -34,10 +34,27 @@ const ROOT = dirname(dirname(fileURLToPath(import.meta.url)))
 const BASE = (process.env.DSH_WEBIN_BASE ?? 'http://127.0.0.1:19387')
   .replace(/\/+$/, '')
   .replace(/\/dsh-webin\/api$/, '')
-const TOKEN = 'ueMERfrc9WvsZbW8w78KbR_rOGYGx_IFxOSdwCqrupE'
+
+/**
+ * ⚠️ 令牌只从环境变量来 —— 这一行原来写死过一串真实的 DSH 接口令牌，并且
+ * 被提交进了仓库（2026-11-23 起，上游仓库同样有）。仓库里的字面量谁都看得到，
+ * 所以删掉那一行只是第一步：令牌要在 DSH 那边轮换，这里则保证它回不来。
+ *
+ *   1. 不设默认值、不拿占位值去打请求 —— 没配就是「跳过」，不是「通过」；
+ *   2. 令牌的来源是 DSH 自己的凭据文件（README「Bearer <secret>」一节），
+ *      本仓库不保存任何副本；
+ *   3. `scripts/verify-secrets.mjs` 会拦住「把令牌写回源码」的提交。
+ *
+ * 变量名用 `DSH_WEBIN_TOKEN`（与 `DSH_WEBIN_BASE` 同风格）。
+ * `DSH_WEBIN_SECRET` 是 verify-e2e / verify-session-e2e / probe-thinking 早就
+ * 在用的叫法 —— 两个都认，免得同一个值要设两遍。
+ */
+const TOKEN = (process.env.DSH_WEBIN_TOKEN ?? process.env.DSH_WEBIN_SECRET ?? '').trim()
 
 let pass = 0
 let fail = 0
+/** 活体段被跳过的次数（没配令牌 / 令牌失效 / host 不可达）—— 只影响汇总行，不影响退出码。 */
+let liveSkipped = 0
 const check = function (name, actual, expected) {
   if (arguments.length < 3) expected = true
   const a = JSON.stringify(actual)
@@ -186,20 +203,41 @@ console.log('\n[5] ⭐ 产物比源码新吗（改了源码没构建 = 用户跑
 }
 
 console.log('\n[6] 活体检查：对运行中的 host 打真实请求（只报告事实）')
-{
+if (TOKEN === '') {
+  liveSkipped += 1
+  console.log('  SKIP 未配置 DSH_WEBIN_TOKEN，跳过活体校验（不计入通过）')
+} else {
   const h = { authorization: `Bearer ${TOKEN}` }
   async function api(path, init) {
     try {
       const r = await fetch(BASE + path, { headers: h, ...init })
-      return { status: r.status, body: JSON.parse(await r.text()) }
+      const text = await r.text()
+      /**
+       * ⚠️ 先看状态码、再解析正文。401 的正文是纯文本 `unauthorized`，
+       * 旧代码直接 `JSON.parse` 会抛，于是被下面的 catch 显示成「host 不可达」——
+       * 令牌过期看起来像插件坏了。
+       */
+      if (!r.ok) return { status: r.status, error: `HTTP ${r.status}`, body: text.slice(0, 80) }
+      try {
+        return { status: r.status, body: JSON.parse(text) }
+      } catch {
+        return { status: r.status, error: `HTTP ${r.status}（正文不是 JSON）`, body: text.slice(0, 80) }
+      }
     } catch (e) {
       return { error: String(e).slice(0, 80) }
     }
   }
 
   const ver = await api('/dsh-webin/api/version')
-  if (ver.error !== undefined) {
-    console.log('  ⚠️  host 不可达（DSH 没在跑？）:', ver.error)
+  if (ver.status === 401 || ver.status === 403) {
+    liveSkipped += 1
+    console.log(`  SKIP 令牌缺失或失效（HTTP ${ver.status}）—— 活体校验未执行，更新 DSH_WEBIN_TOKEN 后重试`)
+  } else if (ver.status === undefined) {
+    liveSkipped += 1
+    console.log('  SKIP host 不可达（DSH 没在跑？）:', ver.error, '—— 活体校验未执行')
+  } else if (ver.status !== 200 || ver.error !== undefined) {
+    liveSkipped += 1
+    console.log(`  SKIP host 返回 ${ver.error ?? `HTTP ${ver.status}`}（插件路由没加载？host 半要重启 DSH 才生效）—— 活体校验未执行`)
   } else {
     console.log(`  运行中的版本: v${ver.body.version} · ${ver.body.commit} · 构建于 ${ver.body.builtAt}`)
     /**
@@ -714,7 +752,9 @@ console.log('\n[17] ⭐⭐⭐ 生成结束闸门：停止按钮在 ⇒ 不交付
   check('⭐⭐ 产物有 generating', cb.includes('generating') ? true : false, true)
 }
 
-console.log(`\n=== 静态检查：${pass} 通过 / ${fail} 失败 ===`)
+console.log(
+  `\n=== 静态检查：${pass} 通过 / ${fail} 失败${liveSkipped > 0 ? ` / 活体跳过 ${liveSkipped}（SKIP，不计入通过）` : ''} ===`,
+)
 process.exitCode = fail === 0 ? 0 : 1
 /** ⚠️ 显式退出 —— 防 handle 悬挂把 npm run check 卡死（verify-lifecycle 实测踩过）。 */
 process.exit(process.exitCode)
