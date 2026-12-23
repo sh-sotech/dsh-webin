@@ -110,7 +110,20 @@ const checks = [
   ['心跳上报', src.includes('/client/heartbeat')],
   ['done 事件时间戳过滤', src.includes('sentAtRef')],
   ['登录判据含 userInfo', src.includes('hasUserId')],
-  ['userInfo.id 解嵌套（value.id）', src.includes('ui.value.id') || src.includes('value.id')],
+  /**
+   * ⚠️ 断言跟着**实现**走，不要钉死字面量。
+   *
+   * 老实现是 `ui.value && ui.value.id`（还能匹配到 `value.id`）；
+   * 现在改成先解嵌套再判 id（`src/client/hook.ts:1004-1005`）：
+   *
+   *     var uiVal = ui && typeof ui === 'object' && 'value' in ui ? ui.value : ui;
+   *     hasUserId = hasId(uiVal);
+   *
+   * 原来那句 `src.includes('value.id')` 于是永远为假 —— 65/66 挂在这里，
+   * 而不是功能回归。这里钉「`'value' in ui` + `hasId(uiVal)`」这对组合：
+   * 改回不解嵌套、或把 id 判据删掉，都会真红。
+   */
+  ['userInfo.id 解嵌套（value 优先 + hasId）', src.includes("'value' in ui") && src.includes('hasId(uiVal)')],
   ['回写含 cookie（不只 localStorage）', src.includes('cookies:') || /document\.cookie\s*=/.test(src)],
   ['hook 记录 completion 请求计数', src.includes('noteCompletionRequest') || src.includes('_requests')],
   ['快照写入前校验登录态（防空快照覆盖）', src.includes('snapshotLooksLoggedIn')],

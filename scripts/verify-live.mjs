@@ -19,7 +19,21 @@ import { join, dirname } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 const ROOT = dirname(dirname(fileURLToPath(import.meta.url)))
-const BASE = 'http://127.0.0.1:19387'
+/**
+ * ⚠️ 端口可覆盖 —— 写死一个开发会话的端口，换次启动就恒报「host 不可达」，
+ * 看起来像插件坏了，实际是脚本连错了地方。
+ *
+ * 与 `scripts/verify-e2e.mjs:63` 用**同一个**环境变量，但语义略有不同：
+ * e2e 的 BASE **含** `/dsh-webin/api` 后缀，本脚本只要 origin（下面自己拼路径）。
+ * 所以两种写法都接受：结尾的斜杠与 `/dsh-webin/api` 会被剥掉。
+ *
+ * 用法：
+ *   DSH_WEBIN_BASE=http://127.0.0.1:60138 node scripts/verify-live.mjs
+ *   DSH_WEBIN_BASE=http://127.0.0.1:60138/dsh-webin/api node scripts/verify-live.mjs
+ */
+const BASE = (process.env.DSH_WEBIN_BASE ?? 'http://127.0.0.1:19387')
+  .replace(/\/+$/, '')
+  .replace(/\/dsh-webin\/api$/, '')
 const TOKEN = 'ueMERfrc9WvsZbW8w78KbR_rOGYGx_IFxOSdwCqrupE'
 
 let pass = 0
