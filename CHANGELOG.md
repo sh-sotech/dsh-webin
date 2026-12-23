@@ -16,6 +16,21 @@
 - `src/client/index.ts`：设置页新增「归档」分组（开关 + 目录输入框）。
 - `scripts/verify-archive.mjs`（新增）：离线回归，已挂进 `npm run check`。
 
+### 新增：浮窗
+
+网页版对话面板可以以独立浮窗打开（默认仍是标签页）：三栏 —— 平台列表 / 当前平台的真网页 / 会话列表；
+可拖动、缩放、最小化成右下角头像；不遮挡 DSH 输入框、不加遮罩；webview 在切换模式与最小化时不卸载。
+
+- `src/shared/float-window.ts`（新增）：窗口模式状态机、浮窗矩形的默认值 / 夹取 / 拖动 / 缩放、
+  会话文件解析与会话列表状态、备注校验（`normalizeNote`）、时间与会话键的显示格式 —— 全部是无副作用的纯函数。
+- `src/client/index.ts`：浮窗渲染（标题栏、三栏、缩放柄、最小化头像）、拖动与缩放、模式与位置存本机浏览器存储、
+  会话列表每 5 秒刷新、备注保存；工具条新增「浮窗」按钮；「+」菜单新增「打开浮窗 / 收起浮窗 / 还原浮窗」；
+  浮窗开着时用户点回标签 ⇒ 自动回标签页模式。
+- `src/host/index.ts`：新增 `GET /dsh-webin/api/sessions/<平台>`（会话列表）与
+  `PUT /dsh-webin/api/sessions/<平台>`（写备注，请求体 `{ key, note }`）；存游标时沿袭已有备注。
+- `src/host/adapter.ts`：`SessionCursor` 增加可选 `note`。
+- `scripts/verify-float.mjs`（新增）：离线回归，已挂进 `npm run check`。
+
 ### 修复
 
 - `src/host/adapter.ts`：DSH 会话绑定网页对话 URL 时，写进游标的两个回退值引用了不在作用域内的名字

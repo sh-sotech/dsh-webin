@@ -289,8 +289,15 @@ console.log('\n[10] ⭐ client 侧：入口在输入框「+」菜单里（不再
   check('⭐ 打开失败退回设置页', /openSettingsAtLdwSection/.test(client), true)
   check('⭐ 切模型走 modelDirectories', client.includes('modelDirectories'), true)
   check('⭐ 切模型失败不打断', /切换网页版模型失败/.test(client), true)
-  /** 命令贡献在插件作用域拿不到组件 state ⇒ 必须靠桥，不能直接 setPlatformId。 */
-  check('⭐ 桥里才改 platformId', /setPlatformId\(platformId\)/.test(client), true)
+  /**
+   * 命令贡献在插件作用域拿不到组件 state ⇒ 必须靠桥，不能直接 setPlatformId。
+   * 桥（open / openFloat）经组件内的 switchPlatform 改平台；只有 switchPlatform 和面板里的下拉框调用 setPlatformId。
+   */
+  check(
+    '⭐ 桥里才改 platformId',
+    /switchPlatform\(platformId\)/.test(client) && /const switchPlatform = \(id\) => \{\s*setPlatformId\(id\)/.test(client),
+    true,
+  )
   check('⭐ 宿主缺 commandUi 时只打日志', /宿主没有 commandUi 服务/.test(client), true)
 }
 

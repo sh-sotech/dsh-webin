@@ -44,6 +44,29 @@ import { ProviderRegistry, type Provider } from '../shared/providers'
 import { DEFAULT_CONFIG, describeConfig, LIMITS, type WebinConfig } from '../shared/config'
 import { snapshotLooksLoggedIn } from '../shared/auth-snapshot'
 import { currentVersion, formatBuiltAt } from '../shared/version'
+import {
+  MODE_STORAGE_KEY,
+  NOTE_MAX_LENGTH,
+  RECT_STORAGE_KEY,
+  clampFloatRect,
+  defaultFloatRect,
+  displaySessionKey,
+  formatSessionTime,
+  hostBoxFor,
+  moveFloatRect,
+  nextMode,
+  normalizeSessionRows,
+  parseMode,
+  parseFloatRect,
+  resizeFloatRect,
+  sessionListState,
+  shortUrl,
+  type FloatRect,
+  type SessionRow,
+  type TabRect,
+  type Viewport,
+  type WindowMode,
+} from '../shared/float-window'
 
 /**
  * 平台注册表（模块级单例）。
@@ -524,6 +547,53 @@ const CSS = `
   font:var(--dsw-font-xxs-12);color:var(--dsw-alias-label-quaternary);text-decoration:underline;
   text-underline-offset:2px;text-decoration-color:color-mix(in srgb,currentColor 40%,transparent)}
 .ldw-linkbtn:hover{color:var(--dsw-alias-label-secondary)}
+/* ── 浮窗（QQ 式中间层）：标题栏 + 三栏 ──
+   结构固定为 标题栏 / [左平台｜中网页｜右会话] / 缩放角 / 头像。
+   标签模式下只有中栏可见（其余 display:none），DOM 节点不增减、不挪位。 */
+.webin-host.webin-float{border-radius:12px;
+  box-shadow:0 12px 40px color-mix(in srgb,#000 34%,transparent),0 0 0 .5px var(--dsw-alias-border-l2)}
+.webin-title{flex:none;display:flex;align-items:center;gap:4px;height:36px;padding:0 6px 0 12px;box-sizing:border-box;
+  user-select:none;-webkit-user-select:none;touch-action:none;cursor:default;
+  border-bottom:.5px solid var(--dsw-alias-border-l3);background:var(--dsw-alias-bg-layer-1);
+  font:var(--dsw-font-xxs-12);color:var(--dsw-alias-label-secondary)}
+.webin-title-name{flex:auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;
+  color:var(--dsw-alias-label-primary);font-weight:540}
+.webin-body{flex:auto;min-height:0;display:flex}
+.webin-center{position:relative;flex:auto;min-width:0;min-height:0;display:flex;flex-direction:column}
+.webin-side{flex:none;display:flex;flex-direction:column;gap:2px;min-height:0;box-sizing:border-box;overflow:auto;
+  background:var(--dsw-alias-bg-layer-1)}
+.webin-side-l{width:132px;padding:6px;border-right:.5px solid var(--dsw-alias-border-l3)}
+.webin-side-r{width:240px;padding:8px;gap:6px;border-left:.5px solid var(--dsw-alias-border-l3)}
+.webin-side-h{flex:none;font:var(--dsw-font-xxxs-11);color:var(--dsw-alias-label-tertiary);padding:2px 6px 4px}
+.webin-plat{display:flex;align-items:center;gap:7px;height:30px;padding:0 8px;border-radius:7px;cursor:pointer;
+  border:0;background:transparent;width:100%;text-align:left;
+  font:var(--dsw-font-xxs-12);color:var(--dsw-alias-label-secondary)}
+.webin-plat:hover{background:var(--dsw-alias-interactive-bg-hover)}
+.webin-plat.on{background:color-mix(in srgb,var(--dsw-alias-state-business-primary) 12%,transparent);
+  color:var(--dsw-alias-label-primary)}
+.webin-plat:focus-visible,.webin-avatar:focus-visible{outline:2px solid color-mix(in srgb,var(--dsw-alias-state-business-primary) 70%,transparent);
+  outline-offset:1px}
+.webin-plat-name{flex:auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.webin-sess{display:flex;flex-direction:column;gap:3px;padding:7px 8px;border-radius:8px;
+  border:.5px solid var(--dsw-alias-border-l1);
+  background:color-mix(in srgb,var(--dsw-alias-bg-layer-2) 60%,transparent)}
+.webin-sess-key{font:var(--dsw-font-xxs-12);color:var(--dsw-alias-label-primary);
+  overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.webin-sess-meta{display:flex;gap:8px;font:var(--dsw-font-xxxs-11);color:var(--dsw-alias-label-tertiary);
+  white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.webin-sess-note{display:flex;gap:4px;margin-top:2px}
+.webin-sess-note input{flex:auto;min-width:0;height:22px;padding:0 6px;border-radius:5px;
+  border:.5px solid var(--dsw-alias-border-l2);background:var(--dsw-alias-bg-base);
+  color:var(--dsw-alias-label-primary);font:var(--dsw-font-xxxs-11)}
+.webin-sess-note input:focus{outline:1px solid color-mix(in srgb,var(--dsw-alias-state-business-primary) 60%,transparent)}
+.webin-empty{padding:10px 8px;font:var(--dsw-font-xxxs-11);color:var(--dsw-alias-label-tertiary);
+  line-height:1.6;text-align:center}
+.webin-resize{position:absolute;right:0;bottom:0;width:16px;height:16px;cursor:nwse-resize;touch-action:none;z-index:2}
+/* 头像挂在宿主里面（宿主隐藏时它自己 visibility:visible 重新露出来），不需要第二个挂载点 */
+.webin-avatar{position:fixed;right:20px;bottom:20px;width:48px;height:48px;border-radius:50%;cursor:pointer;
+  visibility:visible;border:.5px solid var(--dsw-alias-border-l2);background:var(--dsw-alias-bg-layer-1);
+  color:var(--dsw-alias-label-primary);font:var(--dsw-font-xxs-12);font-weight:600;
+  box-shadow:0 6px 20px color-mix(in srgb,#000 28%,transparent)}
 
 /* ══════════════════════════════════════════════════════════════════════
    LDW 设置页 · 视觉系统
@@ -818,6 +888,80 @@ interface HostRect {
 
 let hostRect: HostRect | null = null
 const rectListeners = new Set<(r: HostRect | null) => void>()
+
+// ---------------------------------------------------------------------------
+// 浮窗模式（QQ 式中间层）：模式与矩形的持久化
+//
+// 模式和矩形都记在 localStorage：用户拖到哪里、上次用的是浮窗还是标签，重启后保持。
+// 读不了 / 写不进（隐私模式）只是「回到默认」，不影响本次会话里的行为。
+// 几何与状态机的纯函数在 src/shared/float-window.ts。
+// ---------------------------------------------------------------------------
+
+/** 拖动 / 缩放的指针事件里用到的字段（结构化类型，不依赖 React 的事件类型）。 */
+interface DragEventLike {
+  button: number
+  pointerId: number
+  clientX: number
+  clientY: number
+  preventDefault(): void
+  currentTarget: HTMLElement
+}
+
+interface DragState {
+  kind: 'move' | 'resize'
+  startX: number
+  startY: number
+  origin: FloatRect
+}
+
+/** 右栏会话列表的读取状态。 */
+interface SessionsState {
+  platform: string
+  rows: SessionRow[]
+  error: string
+  loading: boolean
+}
+
+const EMPTY_SESSIONS: SessionsState = { platform: '', rows: [], error: '', loading: false }
+
+/** 读上次的模式；没有记录 / 读不了 ⇒ tab（老用户行为不变）。 */
+function readFloatMode(): WindowMode {
+  try {
+    return parseMode(window.localStorage.getItem(MODE_STORAGE_KEY))
+  } catch {
+    return 'tab'
+  }
+}
+
+function writeFloatMode(mode: WindowMode): void {
+  try {
+    if (mode === 'tab') window.localStorage.removeItem(MODE_STORAGE_KEY)
+    else window.localStorage.setItem(MODE_STORAGE_KEY, mode)
+  } catch {
+    /* 隐私模式：记不住不影响本次会话 */
+  }
+}
+
+/** 视口尺寸（窗口缩放时重新量）。 */
+function readViewport(): Viewport {
+  return { width: window.innerWidth, height: window.innerHeight }
+}
+
+function readFloatRect(viewport: Viewport): FloatRect {
+  try {
+    return parseFloatRect(window.localStorage.getItem(RECT_STORAGE_KEY), viewport)
+  } catch {
+    return defaultFloatRect(viewport)
+  }
+}
+
+function writeFloatRect(rect: FloatRect): void {
+  try {
+    window.localStorage.setItem(RECT_STORAGE_KEY, JSON.stringify(rect))
+  } catch {
+    /* 记不住只是下次回到默认位置 */
+  }
+}
 
 /**
  * 当前窗口挂在哪个 DSH 会话上。
@@ -1158,6 +1302,68 @@ export function LdwHost(): unknown {
   const [pos, setPos] = useState({ left: 0, top: 0 })
 
   /**
+   * 窗口模式：`tab`（默认）/ `float`（浮窗）/ `minimized`（右下角头像）。
+   * 见 `src/shared/float-window.ts` 顶部说明 —— 三种模式下 webview 的挂载节点不动。
+   */
+  const [mode, setMode] = useState<WindowMode>(() => readFloatMode())
+  /** 视口尺寸：浮窗矩形按它收边，窗口缩放时重新量。 */
+  const [viewport, setViewport] = useState<Viewport>(() => readViewport())
+  /** 浮窗矩形（视口坐标）。 */
+  const [floatRect, setFloatRect] = useState<FloatRect>(() => readFloatRect(readViewport()))
+  /** 最新值镜像：指针抬起时要存「此刻」的矩形，桥函数要读「此刻」的模式。 */
+  const floatRectRef = useRef(floatRect)
+  floatRectRef.current = floatRect
+  const modeRef = useRef(mode)
+  modeRef.current = mode
+
+  useEffect(() => {
+    writeFloatMode(mode)
+  }, [mode])
+
+  useEffect(() => {
+    const onResize = (): void => setViewport(readViewport())
+    window.addEventListener('resize', onResize)
+    return () => window.removeEventListener('resize', onResize)
+  }, [])
+
+  /** 视口变小（窗口缩放）后把浮窗收回来，别留在屏幕外。 */
+  useEffect(() => {
+    setFloatRect((prev) => {
+      const next = clampFloatRect(prev, viewport)
+      return next.left === prev.left && next.top === prev.top && next.width === prev.width && next.height === prev.height
+        ? prev
+        : next
+    })
+  }, [viewport])
+
+  /** 拖动 / 缩放的进行中状态（不进 state：每个指针事件只改矩形，不额外触发渲染）。 */
+  const dragRef = useRef<DragState | null>(null)
+  const startDrag = (kind: DragState['kind']) => (e: DragEventLike): void => {
+    if (e.button !== 0) return
+    e.preventDefault()
+    dragRef.current = { kind, startX: e.clientX, startY: e.clientY, origin: floatRectRef.current }
+    try {
+      /** 捕获指针：拖到 webview 上方也持续收到 move（否则一进网页区域就断）。 */
+      e.currentTarget.setPointerCapture(e.pointerId)
+    } catch {
+      /* 拿不到捕获时退化为「指针还在标题栏上才跟随」 */
+    }
+  }
+  const onDragMove = (e: DragEventLike): void => {
+    const d = dragRef.current
+    if (d === null) return
+    const delta = { dx: e.clientX - d.startX, dy: e.clientY - d.startY }
+    setFloatRect(
+      d.kind === 'move' ? moveFloatRect(d.origin, delta, viewport) : resizeFloatRect(d.origin, delta, viewport),
+    )
+  }
+  const onDragEnd = (): void => {
+    if (dragRef.current === null) return
+    dragRef.current = null
+    writeFloatRect(floatRectRef.current)
+  }
+
+  /**
    * 是否收起下方 DSH 自己的输入框。
    *
    * 初值从 localStorage 读：用户的意图是「一次选择，长期有效」，
@@ -1178,6 +1384,127 @@ export function LdwHost(): unknown {
    */
   const [platformId, setPlatformId] = useState<string>(() => readPlatformId())
   const provider = useMemo(() => registryRef.current.get(platformId), [platformId])
+  const platformIdRef = useRef(platformId)
+  platformIdRef.current = platformId
+  /** 切平台：重建 guest（新 workspace ⇒ 新 partition ⇒ 独立登录态）并清掉上一平台的显示状态。 */
+  const switchPlatform = (id: string): void => {
+    setPlatformId(id)
+    setReady(false)
+    setStatus('正在切换平台…')
+    setLastReply('')
+    setReplyCount(0)
+    setLoggedIn(false)
+    setDiagnosis('')
+  }
+
+  /** 浮窗左栏：各平台的登录态 / 在线情况（host 的 /providers，每 5 秒刷新；只在浮窗模式拉）。 */
+  const [platformState, setPlatformState] = useState<{ loggedIn: string[]; online: string[] }>({
+    loggedIn: [],
+    online: [],
+  })
+  /** 浮窗右栏：当前平台的会话列表。 */
+  const [sessions, setSessions] = useState<SessionsState>(EMPTY_SESSIONS)
+  /** 右栏里正在编辑 / 保存失败的备注（按会话键）。 */
+  const [noteDraft, setNoteDraft] = useState<Record<string, string>>({})
+  const [noteError, setNoteError] = useState<Record<string, string>>({})
+
+  useEffect(() => {
+    if (mode !== 'float') return
+    let stopped = false
+    const load = (): void => {
+      void fetchJson('/dsh-webin/api/providers')
+        .then(async (res) => {
+          if (res === undefined || !res.ok) return undefined
+          return (await res.json().catch(() => undefined)) as
+            | { loggedInPlatforms?: unknown; clients?: unknown }
+            | undefined
+        })
+        .then((data) => {
+          if (stopped || data === undefined) return
+          setPlatformState({
+            loggedIn: Array.isArray(data.loggedInPlatforms) ? data.loggedInPlatforms.map(String) : [],
+            online: Array.isArray(data.clients)
+              ? data.clients.map((c) => String((c as { platform?: unknown })?.platform ?? ''))
+              : [],
+          })
+        })
+        .catch(() => undefined)
+    }
+    load()
+    const timer = window.setInterval(load, 5000)
+    return () => {
+      stopped = true
+      window.clearInterval(timer)
+    }
+  }, [mode])
+
+  const loadSessions = useMemo(
+    () =>
+      async (platform: string): Promise<SessionsState> => {
+        const res = await fetchJson(`/dsh-webin/api/sessions/${encodeURIComponent(platform)}`).catch(() => undefined)
+        if (res === undefined) return { platform, rows: [], error: 'host 不可达', loading: false }
+        if (!res.ok) return { platform, rows: [], error: `HTTP ${res.status}`, loading: false }
+        const data = (await res.json().catch(() => ({}))) as { sessions?: unknown }
+        return { platform, rows: normalizeSessionRows(data.sessions), error: '', loading: false }
+      },
+    [],
+  )
+
+  /** 浮窗开着时每 5 秒刷新会话列表；每收到一条回复也刷一次（`at` 变了）。 */
+  useEffect(() => {
+    if (mode !== 'float') return
+    let stopped = false
+    setSessions((prev) => (prev.platform === platformId ? prev : { platform: platformId, rows: [], error: '', loading: true }))
+    const run = (): void => {
+      void loadSessions(platformId).then((next) => {
+        if (stopped) return
+        setSessions((prev) => (JSON.stringify(prev) === JSON.stringify(next) ? prev : next))
+      })
+    }
+    run()
+    const timer = window.setInterval(run, 5000)
+    return () => {
+      stopped = true
+      window.clearInterval(timer)
+    }
+  }, [mode, platformId, loadSessions, replyCount])
+
+  /** 保存备注：空串 = 清除。成功后更新本地列表，失败把原因显示在该条下面。 */
+  const saveNote = useMemo(
+    () =>
+      async (key: string, note: string): Promise<void> => {
+        const platform = platformIdRef.current
+        const res = await fetchJson(`/dsh-webin/api/sessions/${encodeURIComponent(platform)}`, {
+          method: 'PUT',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ key, note }),
+        }).catch(() => undefined)
+        const data = (await res?.json().catch(() => ({}))) as { ok?: boolean; reason?: string } | undefined
+        if (res === undefined || !res.ok || data?.ok !== true) {
+          setNoteError((prev) => ({
+            ...prev,
+            [key]: res === undefined ? 'host 不可达' : (data?.reason ?? `HTTP ${res.status}`),
+          }))
+          return
+        }
+        setNoteError((prev) => {
+          const next = { ...prev }
+          delete next[key]
+          return next
+        })
+        setNoteDraft((prev) => {
+          const next = { ...prev }
+          delete next[key]
+          return next
+        })
+        setSessions((prev) =>
+          prev.platform === platform
+            ? { ...prev, rows: prev.rows.map((r) => (r.key === key ? { ...r, note } : r)) }
+            : prev,
+        )
+      },
+    [],
+  )
 
   /** 记住当前平台：换过平台（或代码里改过）之后，重载要回到同一个 guest / 同一份登录态。 */
   useEffect(() => {
@@ -3959,7 +4286,9 @@ const EARLY_GIVE_UP_MS = 120_000
    * 标签切走时 `rect` 变 null：把宿主移出视口并 `visibility:hidden`。
    * **不用 `display:none`** —— 那会让 webview 停止布局，某些情况下触发 guest 重排。
    */
-  const visible = rect !== null && rect.visible
+  const visible = mode === 'float' || (mode === 'tab' && rect !== null && rect.visible)
+  /** 自校正要对齐的目标：标签矩形或浮窗矩形；不可见时为 null。 */
+  const target: TabRect | null = mode === 'float' ? floatRect : mode === 'tab' ? rect : null
 
   /**
    * 把收起状态**作用到 DSH 的输入区**上。
@@ -3972,8 +4301,30 @@ const EARLY_GIVE_UP_MS = 120_000
    * 切回来再摘掉。用户的选择仍然记在 localStorage 里，所以来回切是稳定的。
    */
   useEffect(() => {
-    applyComposerHidden(composerHidden && visible)
-  }, [composerHidden, visible])
+    /**
+     * ⭐ 浮窗模式**不隐藏**输入框（Serein 拍板）：浮窗本来就是「一边看网页一边和 DSH 对话」，
+     * 把输入框藏掉就本末倒置了。所以多一个 `mode === 'tab'` 条件。
+     */
+    applyComposerHidden(composerHidden && visible && mode === 'tab')
+  }, [composerHidden, visible, mode])
+
+  /**
+   * 浮窗开着时，用户主动点回「网页版对话」标签 ⇒ 回到标签模式。
+   *
+   * 只认「不可见 → 可见」的**跳变**：刚打开浮窗时标签本来就在前台（占位符一直可见），
+   * 那不是跳变，浮窗保持；启动后的 1.5 秒内也不算（恢复会话时标签自己变可见，
+   * 不能把用户上次记住的浮窗模式冲掉）。
+   */
+  const mountedAtRef = useRef(Date.now())
+  const tabVisibleRef = useRef(false)
+  useEffect(() => {
+    const tabVisible = rect !== null && rect.visible
+    const was = tabVisibleRef.current
+    tabVisibleRef.current = tabVisible
+    if (mode !== 'float' || !tabVisible || was) return
+    if (Date.now() - mountedAtRef.current < 1500) return
+    setMode('tab')
+  }, [mode, rect])
 
   /**
    * 标签栏里的「网页版对话」是否收起，由设置项 `hideInactiveTab` 决定。
@@ -4013,17 +4364,22 @@ const EARLY_GIVE_UP_MS = 120_000
   useEffect(() => {
     panelBridge = {
       open: (platformId?: string): string => {
-        if (platformId !== undefined && platformId !== '') {
-          setPlatformId(platformId)
-          setReady(false)
-          setStatus('正在切换平台…')
-          setLastReply('')
-          setReplyCount(0)
-          setLoggedIn(false)
-          setDiagnosis('')
-        }
+        if (platformId !== undefined && platformId !== '') switchPlatform(platformId)
         return openWebinTab()
       },
+      /** 打开浮窗（已是浮窗则无操作）。浮窗不依赖标签在前台，所以没有可失败的动作。 */
+      openFloat: (platformId?: string): string => {
+        if (platformId !== undefined && platformId !== '') switchPlatform(platformId)
+        setMode('float')
+        return ''
+      },
+      /** 浮窗 ↔ 标签互切；回到标签时要让标签可见，所以返回 openWebinTab 的结果。 */
+      toggleFloat: (): string => {
+        const next = nextMode(modeRef.current, 'toggle')
+        setMode(next)
+        return next === 'tab' ? openWebinTab() : ''
+      },
+      mode: (): WindowMode => modeRef.current,
     }
     return () => {
       panelBridge = null
@@ -4046,7 +4402,7 @@ const EARLY_GIVE_UP_MS = 120_000
    */
   const fixAttemptsRef = useRef(0)
   useLayoutEffect(() => {
-    if (!visible || rect === null) {
+    if (!visible || target === null) {
       fixAttemptsRef.current = 0
       return
     }
@@ -4054,8 +4410,8 @@ const EARLY_GIVE_UP_MS = 120_000
     if (el === null) return
     if (fixAttemptsRef.current >= 4) return
     const current = el.getBoundingClientRect()
-    const dx = rect.left - current.left
-    const dy = rect.top - current.top
+    const dx = target.left - current.left
+    const dy = target.top - current.top
     if (Math.abs(dx) < 0.5 && Math.abs(dy) < 0.5) {
       fixAttemptsRef.current = 0
       return
@@ -4064,9 +4420,21 @@ const EARLY_GIVE_UP_MS = 120_000
     setPos((prev) => ({ left: prev.left + dx, top: prev.top + dy }))
   })
 
-  const box = visible && rect !== null
-    ? { left: `${pos.left + rect.left}px`, top: `${pos.top + rect.top}px`, width: `${rect.width}px`, height: `${rect.height}px` }
-    : { left: '-10000px', top: '0px', width: '800px', height: '600px' }
+  /**
+   * 宿主的盒子：三种模式都由同一个纯函数算（`hostBoxFor`），自校正偏移 `pos` 照旧叠加。
+   * 标签模式下的隐藏盒与原来一致（800×600 挪出视口）；最小化时保持浮窗尺寸，还原不重排。
+   */
+  const box = hostBoxFor(mode, rect, floatRect)
+  const hostStyle = {
+    left: `${pos.left + box.left}px`,
+    top: `${pos.top + box.top}px`,
+    width: `${box.width}px`,
+    height: `${box.height}px`,
+    visibility: box.visible ? 'visible' : 'hidden',
+  }
+  /** 浮窗专属的子元素（标题栏 / 左右栏 / 缩放角）只在浮窗模式占位；DOM 节点始终存在。 */
+  const floatShown = mode === 'float'
+  const sessionsState = sessionListState(sessions)
 
   /**
    * 栏上的**短状态**（人话，8 字内）。
@@ -4088,14 +4456,89 @@ const EARLY_GIVE_UP_MS = 120_000
   return createElement(
     'div',
     {
-      className: 'webin-host',
+      className: floatShown ? 'webin-host webin-float' : 'webin-host',
       ref: hostRef,
-      style: {
-        ...box,
-        visibility: visible ? 'visible' : 'hidden',
-      },
+      style: hostStyle,
     },
     [
+      /** 标题栏：拖动移动；右侧「回到标签」「最小化」。 */
+      createElement(
+        'div',
+        {
+          className: 'webin-title',
+          key: 'title',
+          style: { display: floatShown ? 'flex' : 'none' },
+          onPointerDown: startDrag('move'),
+          onPointerMove: onDragMove,
+          onPointerUp: onDragEnd,
+          onPointerCancel: onDragEnd,
+        },
+        [
+          createElement('span', { className: loggedIn ? 'webin-dot ok' : 'webin-dot', key: 'dot' }),
+          createElement('span', { className: 'webin-title-name', key: 'name' }, `${provider.name} · 网页版对话`),
+          createElement(
+            'button',
+            {
+              className: 'webin-act',
+              key: 'tab',
+              title: '关闭浮窗，回到「网页版对话」标签',
+              onClick: () => {
+                setMode('tab')
+                const err = openWebinTab()
+                if (err !== '') console.warn('[dsh-webin] 回到标签页失败', err)
+              },
+            },
+            '回到标签',
+          ),
+          createElement(
+            'button',
+            {
+              className: 'webin-act',
+              key: 'min',
+              title: '最小化到右下角头像（网页不卸载，生成不中断）',
+              onClick: () => setMode('minimized'),
+            },
+            '最小化',
+          ),
+        ],
+      ),
+      createElement('div', { className: 'webin-body', key: 'body' }, [
+        /** 左栏：平台列表 + 登录态徽标（当前平台用实时探测值，其余用 host 的快照判定）。 */
+        createElement(
+          'div',
+          { className: 'webin-side webin-side-l', key: 'left', style: { display: floatShown ? 'flex' : 'none' } },
+          [
+            createElement('div', { className: 'webin-side-h', key: 'h' }, '平台'),
+            ...registryRef.current.all().map((p) => {
+              const live = p.id === platformId
+              const isLogged = live ? loggedIn : platformState.loggedIn.includes(p.id)
+              const online = live || platformState.online.includes(p.id)
+              return createElement(
+                'button',
+                {
+                  key: p.id,
+                  className: live ? 'webin-plat on' : 'webin-plat',
+                  title: p.homeUrl,
+                  onClick: () => {
+                    if (p.id !== platformId) switchPlatform(p.id)
+                  },
+                },
+                [
+                  createElement('span', {
+                    key: 'dot',
+                    className: isLogged ? 'webin-dot ok' : online ? 'webin-dot wait' : 'webin-dot',
+                    style: { flex: 'none' },
+                  }),
+                  createElement('span', { className: 'webin-plat-name', key: 'name' }, p.name),
+                ],
+              )
+            }),
+          ],
+        ),
+        // ⚠️ 中栏：下面这组子节点（工具条 / 未登录提示 / guest / 状态层）就是原来宿主的直接子节点，
+        //    只是多包了两层（body → center）。**三种模式下这棵树的结构都不变**，所以 guest 不会重载；
+        //    标签模式下左右栏 display:none，中栏铺满，观感与改动前一致。
+        createElement('div', { className: 'webin-center', key: 'center' }, [
       createElement('div', { className: 'webin-bar', key: 'bar' }, [
         /**
          * 平台选择器（面板自己这一行，**不是** DSH 对话窗口里的模型选择器）。
@@ -4311,6 +4754,17 @@ const EARLY_GIVE_UP_MS = 120_000
           '刷新',
         ),
         createElement('span', { className: 'webin-sep', key: 'sep2' }),
+        /** 浮窗入口：把网页版对话变成独立小窗（不遮挡 DSH 输入框）。「+」菜单里也能开关。 */
+        createElement(
+          'button',
+          {
+            className: 'webin-act',
+            key: 'fw',
+            title: '变成独立浮窗：可拖动、可缩放，不遮挡 DSH 输入框',
+            onClick: () => setMode('float'),
+          },
+          '浮窗',
+        ),
         /**
          * 收起 / 弹出 DSH 的输入框。
          *
@@ -4365,6 +4819,116 @@ const EARLY_GIVE_UP_MS = 120_000
             { className: 'webin-capture', key: 'cap' },
             `【最后一条抓取】${lastReply.slice(0, 400)}${lastReply.length > 400 ? '…' : ''}`,
           ),
+        ]),
+        /** 右栏：当前平台的会话列表（只展示 + 可写备注；v1 不联动，点它不会跳转）。 */
+        createElement(
+          'div',
+          { className: 'webin-side webin-side-r', key: 'right', style: { display: floatShown ? 'flex' : 'none' } },
+          [
+            createElement(
+              'div',
+              { className: 'webin-side-h', key: 'h' },
+              sessionsState === 'list' ? `会话（${sessions.rows.length}）` : '会话',
+            ),
+            ...(sessionsState === 'loading'
+              ? [createElement('div', { className: 'webin-empty', key: 'loading' }, '读取中…')]
+              : sessionsState === 'error'
+                ? [createElement('div', { className: 'webin-empty', key: 'error' }, `读取失败：${sessions.error}`)]
+                : sessionsState === 'empty'
+                  ? [
+                      createElement(
+                        'div',
+                        { className: 'webin-empty', key: 'empty' },
+                        '这个平台还没有会话记录。',
+                        createElement('br'),
+                        '经 DSH 发过一轮对话后，这里会出现它的网页对话地址。',
+                      ),
+                    ]
+                  : sessions.rows.map((row) =>
+                      createElement('div', { className: 'webin-sess', key: row.key }, [
+                        createElement('div', { className: 'webin-sess-key', key: 'k', title: row.key }, displaySessionKey(row.key)),
+                        createElement(
+                          'div',
+                          { className: 'webin-sess-meta', key: 'm' },
+                          createElement('span', { key: 't' }, formatSessionTime(row.lastAt)),
+                          createElement('span', { key: 'n' }, `已发 ${row.sentCount} 条`),
+                        ),
+                        createElement(
+                          'div',
+                          {
+                            className: 'webin-sess-meta',
+                            key: 'u',
+                            title: row.chatUrl,
+                            style: row.chatUrl === '' ? { opacity: 0.6 } : undefined,
+                          },
+                          row.chatUrl === '' ? '未绑定网页对话' : shortUrl(row.chatUrl),
+                        ),
+                        createElement(
+                          'div',
+                          { className: 'webin-sess-note', key: 'note' },
+                          createElement('input', {
+                            maxLength: NOTE_MAX_LENGTH,
+                            placeholder: '加备注…',
+                            value: noteDraft[row.key] ?? row.note,
+                            title: '会话备注：只写在本地的会话映射文件里，回车或失焦保存，清空即删除',
+                            onChange: (e: { target: { value: string } }) =>
+                              setNoteDraft((prev) => ({ ...prev, [row.key]: e.target.value })),
+                            onBlur: () => {
+                              const draft = noteDraft[row.key]
+                              if (draft !== undefined && draft.trim() !== row.note) void saveNote(row.key, draft)
+                            },
+                            onKeyDown: (e: { key: string; preventDefault(): void }) => {
+                              if (e.key !== 'Enter') return
+                              e.preventDefault()
+                              const draft = noteDraft[row.key]
+                              if (draft !== undefined && draft.trim() !== row.note) void saveNote(row.key, draft)
+                            },
+                          }),
+                        ),
+                        noteError[row.key] === undefined
+                          ? null
+                          : createElement(
+                              'div',
+                              {
+                                className: 'webin-sess-meta',
+                                key: 'err',
+                                style: { color: 'var(--dsw-alias-state-error-primary)' },
+                              },
+                              `保存失败：${noteError[row.key]}`,
+                            ),
+                      ]),
+                    )),
+          ],
+        ),
+      ]),
+      /** 右下角缩放柄。 */
+      createElement('div', {
+        className: 'webin-resize',
+        key: 'resize',
+        style: { display: floatShown ? 'block' : 'none' },
+        onPointerDown: startDrag('resize'),
+        onPointerMove: onDragMove,
+        onPointerUp: onDragEnd,
+        onPointerCancel: onDragEnd,
+      }),
+      /**
+       * 最小化时的右下角头像。
+       *
+       * 宿主此时已挪出视口且 `visibility:hidden`；头像是它里面 `position:fixed` 的子节点，
+       * 自己声明 `visibility:visible` 就能重新露出来（CSS 的 visibility 允许子元素覆盖）。
+       * 这样不用第二个挂载点 —— 也就不会多出一个可能被卸载的 DOM。
+       */
+      createElement(
+        'button',
+        {
+          className: 'webin-avatar',
+          key: 'avatar',
+          style: { display: mode === 'minimized' ? 'block' : 'none' },
+          title: `${provider.name} · 网页版对话（点击还原浮窗）`,
+          onClick: () => setMode('float'),
+        },
+        provider.name.slice(0, 1),
+      ),
     ],
   )
 }
@@ -4668,6 +5232,12 @@ interface WebinMenuRow {
 /** 面板动作桥：命令贡献跑在插件作用域，真正切平台 / 开标签在 LdwHost 里。 */
 interface PanelBridge {
   open(platformId?: string): string
+  /** 打开浮窗（已是浮窗则无操作）。 */
+  openFloat(platformId?: string): string
+  /** 浮窗 ↔ 标签互切；回到标签时返回 openWebinTab 的结果。 */
+  toggleFloat(): string
+  /** 当前模式。 */
+  mode(): WindowMode
 }
 
 let panelBridge: PanelBridge | null = null
@@ -4688,6 +5258,14 @@ function openPanelFromMenu(platformId?: string): string {
   return err
 }
 
+/** 「+」菜单里的「打开浮窗 / 收起浮窗」：面板没挂载时说清楚，不静默失败。 */
+function toggleFloatFromMenu(): string {
+  if (panelBridge === null) {
+    return '「网页版对话」面板还没挂载 —— 先在任意会话里打开一次这个标签，再点这里'
+  }
+  return panelBridge.toggleFloat()
+}
+
 /** 二级列表的行：当前平台 -> 各平台 -> 各平台下的模型。 */
 function webinMenuRows(): WebinMenuRow[] {
   const current = readPlatformId()
@@ -4697,6 +5275,13 @@ function webinMenuRows(): WebinMenuRow[] {
     label: '打开网页版对话',
     detail: '当前平台：' + (registryRef.current.get(current)?.name ?? current),
   }]
+  /** 浮窗开关：标签文字跟着当前模式变（读的是记在 localStorage 里的模式）。 */
+  const floatMode = readFloatMode()
+  rows.push({
+    id: 'float',
+    label: floatMode === 'float' ? '收起浮窗（回到标签页）' : floatMode === 'minimized' ? '还原浮窗' : '打开浮窗',
+    detail: '独立小窗：不遮挡 DSH 输入框，可拖动、可缩放',
+  })
   const platformGroup = { name: 'webin-platform', label: '网页版对话 · 换平台' }
   for (const p of providers) {
     rows.push({
@@ -4754,6 +5339,11 @@ function pickWebinMenuRow(option: { id?: unknown }, session: unknown, modelDirec
   if (id === '' || id === 'open') {
     const err = openPanelFromMenu()
     if (err !== '') console.warn('[dsh-webin] 打开网页版对话失败', err)
+    return
+  }
+  if (id === 'float') {
+    const err = toggleFloatFromMenu()
+    if (err !== '') console.warn('[dsh-webin] 切换浮窗失败', err)
     return
   }
   const parts = id.split(':')

@@ -40,6 +40,11 @@ import type { IncomingMessage, ServerResponse } from 'node:http'
 import { createAdapter, JobQueue, routeFor, ROUTE_PREFIX } from './adapter'
 import type { CursorStore, SessionCursor } from './adapter'
 import { archiveTurn, resolveArchiveDir, DEFAULT_ARCHIVE_DIRNAME, type TurnRecord } from './archive'
+import {
+  normalizeNote,
+  parseSessionFile,
+  type SessionRow,
+} from '../shared/float-window'
 import { DEFAULT_PROVIDER_ID, ProviderRegistry } from '../shared/providers'
 import { cookieHasCredential, snapshotTextLooksLoggedIn, type LoginHints } from '../shared/auth-snapshot'
 import {
@@ -75,6 +80,20 @@ export const inject = ['webServer', 'llm']
 
 /** 归档的纯函数入口 —— 单独导出给离线回归脚本直接调用（不经过开关）。 */
 export { archiveTurn, resolveArchiveDir, DEFAULT_ARCHIVE_DIRNAME }
+
+/** 浮窗的纯函数入口（模式状态机 / 矩形几何 / 会话列表解析）—— 同样给离线回归脚本用。 */
+export {
+  clampFloatRect,
+  defaultFloatRect,
+  hostBoxFor,
+  moveFloatRect,
+  nextMode,
+  normalizeNote,
+  parseMode,
+  parseFloatRect,
+  parseSessionFile,
+  resizeFloatRect,
+} from '../shared/float-window'
 
 /** 路由前缀（client 半同源 fetch 这个前缀）。 */
 const API_PREFIX = '/dsh-webin/api'
@@ -259,6 +278,57 @@ function sessionsDir(): string {
 function sessionsPath(platform: string): string {
   const safe = /^[A-Za-z0-9_-]{1,64}$/.test(platform) ? platform : 'unknown'
   return join(sessionsDir(), `${safe}.json`)
+}
+
+/** 平台 id 是否能当文件名（不能的话 sessionsPath 会把它并到 unknown.json —— 路由层直接拒绝）。 */
+function isPlatformId(platform: string): boolean {
+  return /^[A-Za-z0-9_-]{1,64}$/.test(platform)
+}
+
+/**
+ * 读某平台的会话列表（浮窗右栏用）。文件不存在 = 这个平台还没有会话 ⇒ 空列表。
+ * 读不了 / 解析不了 ⇒ 空列表 + problems，**不抛异常**（右栏要能显示空态和原因）。
+ */
+function readSessionRows(platform: string): { rows: SessionRow[]; problems: string[] } {
+  const path = sessionsPath(platform)
+  try {
+    if (!existsSync(path)) return { rows: [], problems: [] }
+    return parseSessionFile(JSON.parse(readFileSync(path, 'utf8')))
+  } catch (error) {
+    return { rows: [], problems: [`读取失败：${(error as Error)?.message ?? String(error)}`] }
+  }
+}
+
+/**
+ * 给某个会话写 / 清备注（`PUT /sessions/<platform>`）。
+ *
+ * 备注直接挂在会话条目上（可选字段 `note`），不另存文件 —— 这样它和发送链路用的是同一份映射，
+ * 不会出现「列表里有、派发时没有」的两份真相。
+ * 返回 `''` = 成功；`'missing'` = 会话不存在（不凭空造会话）；其余 = 错误说明。
+ * 写入走 tmp + rename，和配置文件同一套原子写法。
+ */
+async function writeSessionNote(platform: string, key: string, note: string): Promise<string> {
+  const path = sessionsPath(platform)
+  try {
+    if (!existsSync(path)) return 'missing'
+    const parsed = JSON.parse(readFileSync(path, 'utf8')) as {
+      sessions?: Record<string, SessionCursor>
+    } & Record<string, unknown>
+    const sessions = parsed.sessions
+    if (sessions === null || typeof sessions !== 'object') return 'missing'
+    const current = sessions[key]
+    if (current === null || typeof current !== 'object') return 'missing'
+    const next: SessionCursor = { ...current }
+    if (note === '') delete next.note
+    else next.note = note
+    await mkdir(sessionsDir(), { recursive: true })
+    const tmp = `${path}.${process.pid}.tmp`
+    await writeFile(tmp, JSON.stringify({ ...parsed, sessions: { ...sessions, [key]: next } }, null, 2), 'utf8')
+    await rename(tmp, path)
+    return ''
+  } catch (error) {
+    return `写入失败：${(error as Error)?.message ?? String(error)}`
+  }
 }
 
 /** 配置文件路径：`~/.dsh/webin/config.json`。 */
@@ -721,7 +791,14 @@ export async function apply(ctx: {
             }
           }
           if (cursor === undefined) delete all[key]
-          else all[key] = cursor
+          else {
+            const prev = all[key]
+            /**
+             * 浮窗右栏写的备注跟着会话走：发送链路生成的新游标不带 `note`，
+             * 这里把旧值沿袭下去，否则下一轮对话就把备注冲掉了。
+             */
+            all[key] = cursor.note === undefined && prev?.note !== undefined ? { ...cursor, note: prev.note } : cursor
+          }
           mkdirSync(sessionsDir(), { recursive: true })
           writeFileSync(path, JSON.stringify({ sessions: all }, null, 2), 'utf8')
         } catch (error) {
@@ -872,6 +949,71 @@ export async function apply(ctx: {
           total: archive.cookies.length,
           ...(n === 0 ? { reason: '写回失败（可能拿不到 Electron session API）' } : {}),
         })
+        return
+      }
+
+      /**
+       * ## GET /sessions/<platform> —— 浮窗右栏的会话列表（只读）
+       *
+       * 数据就是发送链路一直在维护的 `~/.dsh/webin/sessions/<platform>.json`
+       * （`cursorStore`），不另存一份。文件不存在 = 还没有会话，返回空数组（不是错误）。
+       * 每条：`key`（会话键）、`note`（备注，可为空）、`chatUrl`（绑定的网页对话）、
+       * `lastAt`（最后活动时间）、`sentCount`（已发条数）。
+       */
+      if (method === 'GET' && pathname.startsWith(`${API_PREFIX}/sessions/`)) {
+        const platform = decodeURIComponent(pathname.slice(`${API_PREFIX}/sessions/`.length))
+        if (!isPlatformId(platform)) {
+          sendJson(res, 400, { ok: false, reason: 'invalid platform' })
+          return
+        }
+        const { rows, problems } = readSessionRows(platform)
+        sendJson(res, 200, {
+          ok: true,
+          platform,
+          sessions: rows,
+          ...(problems.length > 0 ? { problems } : {}),
+        })
+        return
+      }
+
+      /**
+       * ## PUT /sessions/<platform> —— 给某个会话写 / 清备注
+       *
+       * body：`{ "key": "<会话键>", "note": "<备注；空串 = 清除>" }`。
+       * `note` 是会话条目上的**可选字段**，发送链路不读它。
+       * 会话不存在 ⇒ 404（不凭空造会话）；备注非法（非字符串 / 含 NUL / 超 200 字）⇒ 400。
+       */
+      if (method === 'PUT' && pathname.startsWith(`${API_PREFIX}/sessions/`)) {
+        const platform = decodeURIComponent(pathname.slice(`${API_PREFIX}/sessions/`.length))
+        const body = await readBody(req)
+        let payload: { key?: unknown; note?: unknown }
+        try {
+          payload = JSON.parse(body) as typeof payload
+        } catch {
+          sendJson(res, 400, { ok: false, reason: 'invalid-json' })
+          return
+        }
+        if (payload === null || typeof payload !== 'object') payload = {}
+        const key = typeof payload.key === 'string' ? payload.key.trim() : ''
+        if (!isPlatformId(platform) || key === '') {
+          sendJson(res, 400, { ok: false, reason: 'missing platform/key' })
+          return
+        }
+        const note = normalizeNote(payload.note)
+        if (note.problem !== '') {
+          sendJson(res, 400, { ok: false, reason: note.problem })
+          return
+        }
+        const outcome = await writeSessionNote(platform, key, note.note)
+        if (outcome === 'missing') {
+          sendJson(res, 404, { ok: false, reason: '会话不存在（这个平台还没有该会话的记录）' })
+          return
+        }
+        if (outcome !== '') {
+          sendJson(res, 500, { ok: false, reason: outcome })
+          return
+        }
+        sendJson(res, 200, { ok: true, platform, key, note: note.note })
         return
       }
 

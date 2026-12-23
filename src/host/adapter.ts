@@ -599,6 +599,12 @@ interface SessionCursor {
   chatUrl?: string
   /** 最后活动时间（淘汰陈旧会话用）。 */
   at: number
+  /**
+   * 用户在浮窗右栏给这个会话写的备注（**可选**，展示用）。
+   * 发送链路不读它；`SessionCursors.set` 生成的新游标不带它，
+   * 由 host 的 `cursorStore.save` 负责把旧值沿袭下去（见 host/index.ts）。
+   */
+  note?: string
 }
 
 /**
