@@ -1511,9 +1511,15 @@ export function createAdapter(deps: AdapterDeps) {
      */
     if (typeof result.chatUrl === 'string' && result.chatUrl !== '') {
       const cur = cursors.get(provider.id, sessionKey)
+      /**
+        * 回退值要与 `diffPrompt().commit()` 写进游标的两项保持同一算法
+        * （消息条数、`system` 去首尾空白后的指纹），否则一旦走到回退分支，
+        * 游标里的「已发送条数」就会和真实历史对不上。
+        */
       cursors.set(provider.id, sessionKey, {
-        sentCount: cur?.sentCount ?? messages.length,
-        systemFingerprint: cur?.systemFingerprint ?? fp,
+        sentCount: cur?.sentCount ?? options.messages.length,
+        systemFingerprint:
+          cur?.systemFingerprint ?? fingerprint(typeof options.system === 'string' ? options.system.trim() : ''),
         at: Date.now(),
         chatUrl: result.chatUrl,
       })

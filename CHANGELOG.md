@@ -16,6 +16,13 @@
 - `src/client/index.ts`：设置页新增「归档」分组（开关 + 目录输入框）。
 - `scripts/verify-archive.mjs`（新增）：离线回归，已挂进 `npm run check`。
 
+### 修复
+
+- `src/host/adapter.ts`：DSH 会话绑定网页对话 URL 时，写进游标的两个回退值引用了不在作用域内的名字
+  （`messages`、`fp` —— 它们只是 `diffPrompt()` 里的局部变量）。正常路径因为 `diff.commit()` 已先写入游标、
+  `??` 短路而没有触发；现在改成与 `diffPrompt().commit()` 同一算法的写法：
+  `options.messages.length`，以及 `system` 去首尾空白后的指纹。
+
 ## v0.3.1
 
 ### 修复：非 DeepSeek 平台永远显示「未登录」（腾讯元宝、通义千问等）
