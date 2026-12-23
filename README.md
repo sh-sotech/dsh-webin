@@ -21,7 +21,7 @@
 | 原始项目 / 作者 | `cv-superding/dsh-webin` / moChen（v0.2.25 = `dfa5262`）|
 | 前任派生 | `biezhixiwodainiwanzhangba/dsh-webin`（v0.3.0）|
 | 本仓库 | `https://github.com/sh-sotech/dsh-webin` |
-| 当前版本 | **v0.3.1**（2026-12-23，见 [CHANGELOG.md](CHANGELOG.md)）|
+| 当前版本 | **v0.3.2**（2026-12-23，见 [CHANGELOG.md](CHANGELOG.md)）|
 | 本地项目路径 | `F:\AgentWorkspace\_projects\20261223_dsh_webin` |
 | 许可证 | Apache-2.0，修改说明见 [NOTICE](NOTICE)，改动清单见 [CHANGELOG.md](CHANGELOG.md) |
 

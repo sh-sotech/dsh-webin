@@ -199,6 +199,7 @@ function probeHintsFor(p: Provider): ProbeHints {
     ...(login?.signedInSelectors === undefined ? {} : { signedInSelectors: login.signedInSelectors }),
     ...(login?.loginFormSelectors === undefined ? {} : { loginFormSelectors: login.loginFormSelectors }),
     ...(login?.authUrlPattern === undefined ? {} : { authUrlPattern: login.authUrlPattern }),
+    ...(login?.ignoreKeys === undefined ? {} : { ignoreKeys: login.ignoreKeys }),
     inputSelectors: p.input.selectors ?? [],
   }
 }
@@ -1894,6 +1895,50 @@ export function LdwHost(): unknown {
                 // 没有快照也要继续走「就绪」流程，否则插件永远不工作
                 markLive()
                 return
+              }
+              /**
+               * ## ⭐ 回写前先探当前页是否**已经登录**
+               *
+               * 场景：用户扫码登录成功后，页面跳回业务页时可能触发一次导航/重载，
+               * 此时内存分区里已经带着**刚拿到的真登录态**，而磁盘上的快照可能
+               * 还是**游客态**。直接回写会把游客快照（`yb_token` / `yb_user_id`
+               * 等游客键、以及先清后写的 cookie）覆盖回刚拿到的登录态。
+               *
+               * 探针说当前页已登录 ⇒ 跳过回写，并把当前页重新存成快照，
+               * 保证下次启动用的是真登录态。
+               */
+              try {
+                const probeRaw = await execJs<string>(element, buildProbeScript(probeHintsFor(provider)), 8_000)
+                if (probeRaw !== EXEC_TIMEOUT && probeRaw !== undefined && probeRaw !== '{}') {
+                  const probe = JSON.parse(String(probeRaw)) as { loggedIn?: boolean }
+                  if (probe.loggedIn === true) {
+                    console.log('[dsh-webin] 当前页已登录，跳过登录态回写并刷新快照')
+                    /**
+                     * 抓当前页快照，覆盖磁盘上的游客快照。
+                     * 失败不阻断 —— 页面本身已经可用，只是这次没存上新快照。
+                     */
+                    try {
+                      const fresh = await execJs<string>(element, buildSnapshotScript(probeHintsFor(provider)), 10_000)
+                      if (
+                        fresh !== EXEC_TIMEOUT &&
+                        fresh !== undefined &&
+                        fresh !== '' &&
+                        fresh !== '{}'
+                      ) {
+                        await saveSnapshot(fresh, provider.id)
+                        console.log('[dsh-webin] 已登录页快照已刷新', { chars: String(fresh).length })
+                      }
+                    } catch {
+                      /* 保存失败不影响页面已登录的事实 */
+                    }
+                    if (disposed) return
+                    stageRef.current = 'live'
+                    markLive()
+                    return
+                  }
+                }
+              } catch {
+                /** 探针失败不阻断：继续按原流程回写。 */
               }
               let restored = false
               try {

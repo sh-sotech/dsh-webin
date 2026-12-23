@@ -1,5 +1,17 @@
 ## 未发布
 
+## v0.3.2
+
+### 修复：腾讯元宝扫码登录态不再被游客快照覆盖
+
+- `src/shared/auth-snapshot.ts`：新增匿名设备标识值规则（`a_did_` 前缀）与 `LoginHints.ignoreKeys` 统一判定；
+  游客态的 `yb_token`、`yb_user_id`、`hy_user`、`qdid` 等键 / cookie 不再被通用启发式误判为登录凭据。
+- `src/shared/providers.ts:286-288`：元宝平台明确使用 `hy_token` / `yuanbao_token` 为强凭据，游客设备与用户键列入忽略名单。
+- `src/client/hook.ts:840-1070`：存储、cookie 扫描与通用凭据识别统一执行忽略键和匿名设备值过滤。
+- `src/client/index.ts:1900-1969`：导航到目标页后，回写旧快照前先探测当前页；已登录则跳过回写并保存新快照。
+  回写脚本只补当前缺失或为空的 localStorage 键，不覆盖已有 live 值；已有同名 cookie 不清除、不重写。
+- 离线回归：定向快照断言 `31/31`、恢复时序断言 `42/42` 全绿；完整 `npm run check` 全绿。
+
 ### 新增：对话归档（默认关）
 
 把**经 DSH 发出**的每一轮对话（本轮发往网页的提示 + 网页模型的回复）写成可读的 Markdown。

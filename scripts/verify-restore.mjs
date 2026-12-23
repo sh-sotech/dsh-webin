@@ -229,6 +229,43 @@ console.log('\n[5] 空快照 / 无快照 → 安全返回')
   check('空内容 → ok=false（没恢复任何东西）', r2.ok, false)
 }
 
+console.log('\n[7] 已有非空 localStorage 必须保留，不覆盖 live 登录态')
+{
+  const storage = makeStorage()
+  storage.store.set('userToken', '{"value":"LIVE_TOKEN","__version":"0"}')
+  const r = runRestore(buildRestoreScript(SNAP), {
+    location: { origin: 'https://chat.deepseek.com', protocol: 'https:' },
+    localStorage: storage.api,
+    document: makeDocument(),
+  })
+  check('已有 token 保持 live 值', storage.store.get('userToken'), '{"value":"LIVE_TOKEN","__version":"0"}')
+  check('空缺 theme 被补回快照值', storage.store.get('theme'), 'dark')
+  check('restored=1（只补缺失项）', r.restored, 1)
+  check('skipped=1（已有非空项跳过）', r.skipped, 1)
+}
+
+console.log('\n[8] 已有同名非空 cookie 必须保留，不清写、不覆盖')
+{
+  const storage = makeStorage()
+  const doc = makeDocument()
+  doc.cookies.set('hy_user', 'LIVE_USER')
+  doc.cookies.set('qdid', 'LIVE_QDID')
+  const liveSnap = JSON.stringify({
+    localStorage: {},
+    cookie: 'hy_user=GUEST_USER; qdid=GUEST_QDID; hy_token=LIVE_TOKEN_FROM_SNAPSHOT',
+  })
+  const r = runRestore(buildRestoreScript(liveSnap), {
+    location: { origin: 'https://yuanbao.tencent.com', protocol: 'https:' },
+    localStorage: storage.api,
+    document: doc,
+  })
+  check('hy_user 保持 live 值', doc.cookies.get('hy_user'), 'LIVE_USER')
+  check('qdid 保持 live 值', doc.cookies.get('qdid'), 'LIVE_QDID')
+  check('缺失 hy_token 被补写', doc.cookies.get('hy_token'), 'LIVE_TOKEN_FROM_SNAPSHOT')
+  check('cookiesSkipped=2', r.cookiesSkipped, 2)
+  check('cookies=1', r.cookies, 1)
+}
+
 console.log('\n[6] 客户端时序：必须先导航，再 restore，再 reload（阶段机）')
 {
   /**

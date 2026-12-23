@@ -830,6 +830,14 @@ export interface ProbeHints {
   authUrlPattern?: string
   /** 输入框选择器 —— 只上报，用作「页面结构像是聊天的」旁证，不当登录证据。 */
   inputSelectors?: string[]
+  /**
+   * 明确**不算**登录凭据的键名 / cookie 名（大小写不敏感）。
+   *
+   * 用于排除游客态就存在的匿名设备标识（元宝的 `hy_user`、`qdid`、
+   * `_qimei_fingerprint`、`yb_token`、`yb_user_id`）。名字像凭据但值是
+   * 匿名设备标识，会让探针误报「已登录」。
+   */
+  ignoreKeys?: string[]
 }
 
 /**
@@ -864,6 +872,7 @@ export function buildProbeScript(hints: ProbeHints = {}): string {
     loginFormSelectors: [...loginFormSelectors, ...(hints.loginFormSelectors ?? [])],
     authUrlPattern: hints.authUrlPattern ?? '',
     inputSelectors: hints.inputSelectors ?? [],
+    ignoreKeys: hints.ignoreKeys ?? [],
   }
   return `(function () {
   try {
@@ -872,12 +881,20 @@ export function buildProbeScript(hints: ProbeHints = {}): string {
     /** 明显的「非凭证」值。 */
     var DENY = { 'true': 1, 'false': 1, 'null': 1, 'none': 1, 'guest': 1, 'anonymous': 1, 'unknown': 1, 'undefined': 1 };
 
+    /** 明确不算凭据的键名 / cookie 名（游客态的匿名设备标识，大小写不敏感）。 */
+    var IGNORE = {};
+    for (var gi = 0; gi < H.ignoreKeys.length; gi++) {
+      IGNORE[String(H.ignoreKeys[gi]).toLowerCase()] = 1;
+    }
+
     /** 「看起来像凭证」：够长、不是非凭证词、不是 JSON 容器。 */
     function secretLike(value, min) {
       if (typeof value !== 'string') return '';
       var s = value.trim();
       if (s.length < min || s.length < 4) return '';
       if (DENY[s.toLowerCase()] === 1) return '';
+      /** 匿名设备 id（a_did_ 前缀）：游客态就有，值再长也不是凭据。 */
+      if (/^a_did_/i.test(s)) return '';
       if (s.charAt(0) === '{' || s.charAt(0) === '[') return '';
       return s;
     }
@@ -924,6 +941,7 @@ export function buildProbeScript(hints: ProbeHints = {}): string {
     function findStorage(keys) {
       if (!keys || !keys.length) return '';
       for (var i = 0; i < keys.length; i++) {
+        if (IGNORE[String(keys[i]).toLowerCase()] === 1) continue;
         if (credFromRaw(readRaw(keys[i])) !== '') return keys[i];
       }
       return '';
@@ -938,7 +956,9 @@ export function buildProbeScript(hints: ProbeHints = {}): string {
       try {
         for (var i = 0; i < localStorage.length; i++) {
           var k = localStorage.key(i);
-          if (k === null || !nameRx.test(k)) continue;
+          if (k === null) continue;
+          if (IGNORE[k.toLowerCase()] === 1) continue;
+          if (!nameRx.test(k)) continue;
           if (credFromRaw(readRaw(k)) !== '') {
             hits.push(k);
             if (hits.length >= 5) break;
@@ -962,6 +982,7 @@ export function buildProbeScript(hints: ProbeHints = {}): string {
           var value = parts[j].slice(eq + 1).trim();
           if (name === '' || value === '') continue;
           var lname = name.toLowerCase();
+          if (IGNORE[lname] === 1) continue;
           if (out.platform === '' && want[lname] === 1 && secretLike(value, 1) !== '') out.platform = name;
           if (out.generic === '' && /(session|token|auth|uid|user|passport|ticket|skey|sid|uuid|uin)/i.test(name) && secretLike(value, 8) !== '') out.generic = name;
         }
@@ -2319,19 +2340,42 @@ export function buildRestoreScript(snapshotJson: string): string {
     }
 
     // ---- 1) localStorage ----
+    // ⚠️ **只补当前页缺失 / 为空的键，绝不覆盖已有非空值**：
+    // 页面可能刚通过扫码拿到 live 登录态，用游客快照覆盖等于把登录态抹回游客态。
     var ls = data.localStorage || {};
     var n = 0;
     var failed = 0;
+    var skipped = 0;
     for (var k in ls) {
       if (!Object.prototype.hasOwnProperty.call(ls, k)) continue;
-      try { localStorage.setItem(k, ls[k]); n++; } catch (e) { failed++; }
+      try {
+        var cur = localStorage.getItem(k);
+        if (typeof cur === 'string' && cur !== '') { skipped++; continue; }
+        localStorage.setItem(k, ls[k]);
+        n++;
+      } catch (e) { failed++; }
     }
 
     // ---- 2) cookie ----
     // document.cookie 是 "k=v; k2=v2" 形式，逐条写回。
+    // ⚠️ **不再先清同名再写**：清写会把页面刚拿到的 live 登录态抹掉。
+    // 现在只写**当前不存在**的 cookie；已有同名非空 cookie 一律跳过、绝不覆盖。
     var ck = typeof data.cookie === 'string' ? data.cookie : '';
     var c = 0;
+    var cSkipped = 0;
     if (ck) {
+      // 先收集当前已存在的非空 cookie 名（大小写不敏感）
+      var have = {};
+      try {
+        var nowParts = String(document.cookie || '').split(';');
+        for (var h = 0; h < nowParts.length; h++) {
+          var heq = nowParts[h].indexOf('=');
+          if (heq <= 0) continue;
+          var hname = nowParts[h].slice(0, heq).trim().toLowerCase();
+          var hval = nowParts[h].slice(heq + 1).trim();
+          if (hname !== '' && hval !== '') have[hname] = 1;
+        }
+      } catch (e) {}
       var parts = ck.split(';');
       for (var i = 0; i < parts.length; i++) {
         var kv = parts[i].trim();
@@ -2341,9 +2385,9 @@ export function buildRestoreScript(snapshotJson: string): string {
         var name = kv.slice(0, eq);
         // 跳过带属性的残留片段（Secure / HttpOnly / SameSite 等）
         if (/^(secure|httponly|samesite|path|domain|expires|max-age)$/i.test(name)) continue;
+        // 当前已有同名非空 cookie ⇒ 保留页面现值，不清写、不覆盖
+        if (have[name.toLowerCase()] === 1) { cSkipped++; continue; }
         try {
-          // 先清同名的旧值，避免 domain/path 组合残留导致重复
-          document.cookie = name + '=; path=/; max-age=0';
           document.cookie = kv + '; path=/';
           c++;
         } catch (e) {}
@@ -2362,7 +2406,9 @@ export function buildRestoreScript(snapshotJson: string): string {
       restored: n,
       verified: verified,
       failed: failed,
+      skipped: skipped,
       cookies: c,
+      cookiesSkipped: cSkipped,
       origin: origin
     });
   } catch (e) {

@@ -151,7 +151,9 @@ function cookieArchiveLooksLoggedIn(platform: string, hints: LoginHints | undefi
       ) {
         continue
       }
-      if (cookieHasCredential(`${cookie.name}=${cookie.value}`, hints?.cookieNames)) return true
+      if (
+        cookieHasCredential(`${cookie.name}=${cookie.value}`, hints?.cookieNames, hints?.ignoreKeys)
+      ) return true
     }
   } catch {
     return false

@@ -58,6 +58,15 @@ export interface LoginHints {
   authUrlPattern?: string
   /** 只有登录页才渲染的元素选择器。 */
   loginFormSelectors?: string[]
+  /**
+   * 明确**不算**登录凭据的键名 / cookie 名（大小写不敏感）。
+   *
+   * 用来排除游客态就存在的**匿名设备标识**（元宝的 `hy_user`、`qdid`、
+   * `_qimei_fingerprint`，以及游客态就写的 `yb_token` / `yb_user_id`）。
+   * 这些名字/值往往长得像凭据，通用启发式会误判成「已登录」，
+   * 从而把游客快照存成有效快照、再覆盖真登录态。
+   */
+  ignoreKeys?: string[]
 }
 
 /** 快照的最小形状。 */
@@ -128,12 +137,23 @@ const NOT_A_SECRET = new Set([
   '-1',
 ])
 
+/** 匿名设备标识的值形状（如 `a_did_<hex>`）。游客态就存在，不是登录凭据。 */
+const DEVICE_ID_VALUE = /^a_did_/i
+
+/** 值是否是匿名设备标识（游客态就存在，不能当登录凭据）。 */
+function isAnonymousDeviceId(value: string): boolean {
+  return DEVICE_ID_VALUE.test(value.trim())
+}
+
 /** 字符串值是否像一份真凭据（非空、不太短、不是占位符）。 */
 function secretLike(raw: unknown, min: number): boolean {
   if (typeof raw !== 'string') return false
   const trimmed = raw.trim()
   if (trimmed.length < min) return false
-  return !NOT_A_SECRET.has(trimmed.toLowerCase())
+  if (NOT_A_SECRET.has(trimmed.toLowerCase())) return false
+  /** 匿名设备 id 不是凭据：游客态就有，值再长也不算登录。 */
+  if (isAnonymousDeviceId(trimmed)) return false
+  return true
 }
 
 /** 对象里是否带 id 类字段（`userInfo` 这类包装的常见形状）。 */
@@ -167,16 +187,24 @@ function storageValueLooksLikeLogin(raw: string | undefined): boolean {
  *
  * @param cookie - `document.cookie` 或由 `name=value` 拼出来的片段
  * @param names - 该平台已知的 cookie 名（给了就额外按名匹配；通用启发式仍生效）
+ * @param ignore - 明确不算凭据的 cookie 名（游客态的匿名设备标识）
  */
-export function cookieHasCredential(cookie: string | undefined, names?: readonly string[]): boolean {
+export function cookieHasCredential(
+  cookie: string | undefined,
+  names?: readonly string[],
+  ignore?: readonly string[],
+): boolean {
   if (typeof cookie !== 'string' || cookie.trim() === '') return false
   const wanted = new Set((names ?? []).map((n) => n.toLowerCase()))
+  const ignored = new Set((ignore ?? []).map((n) => n.toLowerCase()))
   for (const piece of cookie.split(';')) {
     const eq = piece.indexOf('=')
     if (eq <= 0) continue
     const name = piece.slice(0, eq).trim().toLowerCase()
     const value = piece.slice(eq + 1).trim()
     if (name === '' || value === '') continue
+    /** 明确排除的匿名设备标识，两个判据都跳过。 */
+    if (ignored.has(name)) continue
     if (wanted.has(name) && secretLike(value, MIN_EXPLICIT_SECRET)) return true
     if (GENERIC_COOKIE_NAME.test(name) && secretLike(value, MIN_GENERIC_COOKIE)) return true
   }
@@ -192,6 +220,7 @@ export function cookieHasCredential(cookie: string | undefined, names?: readonly
  *   2. provider 显式列出的 `storageKeys` 里有一个像凭据
  *   3. provider 显式列出的 `cookieNames` 命中
  *   4. 通用启发式：任何名字像凭据的 localStorage 键 / cookie 有像凭据的值
+ *      （`ignoreKeys` 里列出的键/ cookie 名——游客态的匿名设备标识——一律跳过）
  *   5. 页面探针自己判定 `loggedIn === true`（探针已经过负面证据过滤）
  *
  * ⚠️ 只认**正面**证据：`probe.loggedIn === false` **不会**否决上面的凭据判据 ——
@@ -199,10 +228,12 @@ export function cookieHasCredential(cookie: string | undefined, names?: readonly
  */
 export function snapshotLooksLoggedIn(snapshot: AuthSnapshotLike, hints?: LoginHints): boolean {
   const ls = snapshot.localStorage ?? {}
+  /** 明确不算凭据的键名 / cookie 名（大小写不敏感）。 */
+  const ignored = new Set((hints?.ignoreKeys ?? []).map((k) => k.toLowerCase()))
 
-  // ---- 1) DeepSeek 老判据（保持原样，不能收紧） ----
+  // ---- 1) DeepSeek 老判据（保留兼容，同时复用匿名设备/占位符过滤） ----
   const token = unwrapAppKit(ls.userToken)
-  if (typeof token === 'string' && token.trim() !== '') return true
+  if (typeof token === 'string' && secretLike(token, MIN_EXPLICIT_SECRET)) return true
 
   const info = unwrapAppKit(ls['__appKit_userInfo'])
   if (info !== null && typeof info === 'object') {
@@ -212,18 +243,20 @@ export function snapshotLooksLoggedIn(snapshot: AuthSnapshotLike, hints?: LoginH
 
   // ---- 2) provider 显式 localStorage 键 ----
   for (const key of hints?.storageKeys ?? []) {
+    if (ignored.has(key.toLowerCase())) continue
     if (storageValueLooksLikeLogin(ls[key])) return true
   }
 
   // ---- 3) 平台 cookie ----
-  if (cookieHasCredential(snapshot.cookie, hints?.cookieNames)) return true
+  if (cookieHasCredential(snapshot.cookie, hints?.cookieNames, hints?.ignoreKeys)) return true
 
   // ---- 4) 通用启发式 ----
   for (const key of Object.keys(ls)) {
     if (!GENERIC_STORAGE_KEY.test(key)) continue
+    if (ignored.has(key.toLowerCase())) continue
     if (storageValueLooksLikeLogin(ls[key])) return true
   }
-  if (cookieHasCredential(snapshot.cookie)) return true
+  if (cookieHasCredential(snapshot.cookie, undefined, hints?.ignoreKeys)) return true
 
   // ---- 5) 探针结论（只认 true） ----
   if (snapshot.probe?.loggedIn === true) return true

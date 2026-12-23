@@ -20,10 +20,6 @@ import { fileURLToPath } from 'node:url'
 
 const SRC = dirname(dirname(fileURLToPath(import.meta.url)))
 
-// 从产物里取真实实现（与运行时同一份代码）
-//
-// ⚠️ 边界不能只靠花括号配对：函数体里含**字符串字面量**（如 `'{'`、`'['`），
-// 里面的花括号会让配对跑飞。所以取「配对结果」与「下一个顶层声明」的较近者。
 const bundle = readFileSync(join(SRC, 'lib', 'client.js'), 'utf8')
 const m = bundle.match(/function snapshotLooksLoggedIn\(([^)]*)\)\s*\{/)
 if (m === null) throw new Error('产物里找不到 snapshotLooksLoggedIn —— 先跑 npm run build')
@@ -48,23 +44,13 @@ const declEnd = nextDecl < 0 ? bundle.length : openBrace + nextDecl
 const end = braceEnd > 0 && braceEnd <= declEnd ? braceEnd : declEnd
 
 /**
- * ⚠️ `snapshotLooksLoggedIn` 现在**依赖 `unwrapAppKit`**（两者一起从
- * `src/shared/auth-snapshot.ts` 编译进来，client 与 host 共用）。
- * 只抠前者会 `ReferenceError: unwrapAppKit is not defined`（踩过）。
- *
- * 所以从 `unwrapAppKit` 一直切到 `snapshotLooksLoggedIn` 结束 ——
- * 两者在产物里相邻且顺序固定（unwrap 在前）。
+ * ⚠️ `snapshotLooksLoggedIn` 依赖 `unwrapAppKit`（两者同来自
+ * `src/shared/auth-snapshot.ts`，client 与 host 共用）。只抠前者会
+ * `ReferenceError: unwrapAppKit is not defined`（踩过）。
  */
 const helperMatch = bundle.match(/function unwrapAppKit\(([^)]*)\)\s*\{/)
 if (helperMatch === null) throw new Error('产物里找不到 unwrapAppKit —— 先跑 npm run build')
 
-/**
- * 用**括号配对**找 `snapshotLooksLoggedIn` 的结束位置。
- *
- * ⚠️ 不能只用花括号配对：函数体里有字符串字面量含花括号
- * （`startsWith('{')`），配对会提前结束。所以取「配对结果」与
- * 「下一个顶层声明」的较近者 —— 与上面原有逻辑一致。
- */
 const rest2 = bundle.slice(openBrace)
 const nextDecl2 = rest2.search(/\n\t\t(?:function |const |exports\.)/)
 const declEnd2 = nextDecl2 < 0 ? bundle.length : openBrace + nextDecl2
@@ -108,9 +94,8 @@ check(
 console.log('\n[2] 有效登录态（必须判为已登录）')
 check(
   'userToken 非空',
-  /** 合成样本 —— 判据只看「解包后是不是非空字符串」，不需要也不应该用真实令牌。 */
   snapshotLooksLoggedIn({
-    localStorage: { userToken: wrap('synthetic-user-token-for-unit-test-0123456789') },
+    localStorage: { userToken: wrap('sample-token-abcdefgh') },
   }),
   true,
 )
@@ -138,8 +123,134 @@ check('userInfo.id = 0（非字符串）', snapshotLooksLoggedIn({ localStorage:
 check('userInfo = {"value":null}', snapshotLooksLoggedIn({ localStorage: { __appKit_userInfo: wrap(null) } }), false)
 
 console.log('\n[4] 兼容扁平形状（没有 value 包装）')
-check('userToken 裸字符串', snapshotLooksLoggedIn({ localStorage: { userToken: 'raw-token-abc' } }), true)
+check('userToken 裸字符串', snapshotLooksLoggedIn({ localStorage: { userToken: '@@TOKEN@@' } }), true)
 check('userInfo 扁平 {id:"x"}', snapshotLooksLoggedIn({ localStorage: { __appKit_userInfo: '{"id":"abc"}' } }), true)
+
+/**
+ * 元宝游客态的判据回归（对应 issue：元宝扫码后登录态被游客快照覆盖）。
+ *
+ * 真实污染样本（实测 `auth/hunyuan.json`）：
+ *   - cookie：匿名设备标识、`qdid`、游客态就有的 `hy_user`
+ *   - localStorage：`yb_token`（640 字符）、`yb_user_id`（16 字符）
+ *
+ * 这些名字/值都长得像凭据，通用启发式会误判成「已登录」，
+ * 于是游客快照被当成有效快照存盘、再在恢复时覆盖刚扫码拿到的真登录态。
+ *
+ * 修复方式：`LoginHints.ignoreKeys` 把这些键从登录凭据里排除，
+ * 再加一条通用规则「值形如 `a_did_` 开头的设备 id 不算凭据」。
+ * 断言里的 cookie 一律写成 `name=value`，否则 `cookieHasCredential` 根本不会触发。
+ */
+const YB_HINTS = {
+  storageKeys: ['userInfo', 'user_info'],
+  cookieNames: ['hy_token', 'yuanbao_token'],
+  ignoreKeys: ['hy_user', 'qdid', 'yuanbao_user', 'yb_token', 'yb_user_id'],
+}
+/** 匿名设备标识的值：够长、也够像凭据，但游客态就有。 */
+const ANON_VALUE = 'anon_device_id_12345678'
+/** 真登录凭据的值。 */
+const TOKEN_VALUE = 'A'.repeat(64)
+/** 匿名设备 id 的通用形状（`a_did_` 前缀）。 */
+const DEVICE_ID = 'a_did_' + '1'.repeat(32)
+
+console.log('\n[5] 元宝游客快照（必须判为未登录）')
+check(
+  'yb_token(640) + yb_user_id + 匿名设备 cookie 不算登录证据',
+  snapshotLooksLoggedIn(
+    {
+      localStorage: {
+        yb_token: 'A'.repeat(640),
+        yb_user_id: 'u_1234567890ab',
+      },
+      cookie: 'hy_user=' + ANON_VALUE + '; qdid=' + DEVICE_ID
+    },
+    YB_HINTS,
+  ),
+  false,
+)
+check(
+  '只凭 hy_user 也算未登录',
+  snapshotLooksLoggedIn({ cookie: 'hy_user=' + ANON_VALUE }, YB_HINTS),
+  false,
+)
+check(
+  '只凭 qdid / 匿名设备 cookie 也算未登录',
+  snapshotLooksLoggedIn(
+    { cookie: 'hy_user=' + ANON_VALUE + '; qdid=' + DEVICE_ID },
+    YB_HINTS,
+  ),
+  false,
+)
+
+console.log('\n[6] 匿名设备 id（值形如 a_did_）不算凭据')
+check(
+  'generic token 键里放 a_did_ 值',
+  snapshotLooksLoggedIn({ localStorage: { token: DEVICE_ID } }),
+  false,
+)
+check(
+  'userToken 里放 a_did_ 值（老判据也不认）',
+  snapshotLooksLoggedIn({ localStorage: { userToken: DEVICE_ID } }),
+  false,
+)
+check(
+  'cookie session 里放 a_did_ 值',
+  snapshotLooksLoggedIn({ cookie: 'session=' + DEVICE_ID }),
+  false,
+)
+
+console.log('\n[7] 元宝真登录证据（必须能被识别）')
+check(
+  'hy_token cookie 是有效凭据',
+  snapshotLooksLoggedIn({ cookie: 'hy_token=' + TOKEN_VALUE }, YB_HINTS),
+  true,
+)
+check(
+  'userInfo 带真用户 id',
+  snapshotLooksLoggedIn(
+    { localStorage: { userInfo: '{"id":"real-user-id-12345"}' } },
+    YB_HINTS,
+  ),
+  true,
+)
+check(
+  'hy_token + 游客键混合（应为已登录）',
+  snapshotLooksLoggedIn(
+    {
+      localStorage: { yb_token: 'A'.repeat(640) },
+      cookie: 'hy_user=' + ANON_VALUE + '; hy_token=' + TOKEN_VALUE
+    },
+    YB_HINTS,
+  ),
+  true,
+)
+
+console.log('\n[8] ignoreKeys 是「判未登录」的关键（对照）')
+check(
+  '不忽略 yb_token 时被通用启发式误判为已登录（旧缺陷复现）',
+  snapshotLooksLoggedIn({ localStorage: { yb_token: 'A'.repeat(640) } }),
+  true,
+)
+check(
+  '同一份 yb_token 放进 ignoreKeys 后判未登录',
+  snapshotLooksLoggedIn(
+    { localStorage: { yb_token: 'A'.repeat(640) } },
+    { ignoreKeys: ['hy_user', 'qdid', 'yuanbao_user', 'yb_token', 'yb_user_id'] },
+  ),
+  false,
+)
+check(
+  '不忽略 hy_user 时被通用启发式误判为已登录（旧缺陷复现）',
+  snapshotLooksLoggedIn({ cookie: 'hy_user=' + ANON_VALUE }),
+  true,
+)
+check(
+  '同一份 hy_user 放进 ignoreKeys 后判未登录',
+  snapshotLooksLoggedIn(
+    { cookie: 'hy_user=' + ANON_VALUE },
+    { ignoreKeys: ['hy_user'] },
+  ),
+  false,
+)
 
 console.log(`\n=== 结果：${pass} 通过 / ${fail} 失败 ===`)
 process.exitCode = fail === 0 ? 0 : 1

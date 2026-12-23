@@ -273,9 +273,19 @@ const BUILTIN_LOGIN_HINTS: Record<string, LoginHints> = {
     authUrlPattern: 'login|passport|sso',
   },
   hunyuan: {
-    /** 元宝（腾讯）：`hy_token` / `hy_user` 是登录后才有的一组 cookie。 */
-    cookieNames: ['hy_token', 'hy_user', 'yuanbao_token', 'yuanbao_user'],
-    storageKeys: ['userInfo', 'user_info', 'hy_user'],
+    /**
+     * 元宝（腾讯）：
+     * - `hy_token` / `yuanbao_token` 是**登录后才有**的凭据，作为正面证据；
+     * - `hy_user`、`qdid`、`_qimei_fingerprint` 是**游客态就有**的匿名设备标识；
+     * - `yb_token` / `yb_user_id` 游客态就存在，值再长也不能单独作为证据。
+     *
+     * 这些匿名标识统一放进 `ignoreKeys`：只把 `hy_user` 从 cookieNames 删掉
+     * **不够** —— 通用启发式仍会命中 `yb_token` / `yb_user_id`，
+     * 游客快照照样被判「已登录」，进而覆盖刚扫码拿到的真登录态。
+     */
+    cookieNames: ['hy_token', 'yuanbao_token'],
+    storageKeys: ['userInfo', 'user_info'],
+    ignoreKeys: ['hy_user', 'qdid', 'yuanbao_user', 'yb_token', 'yb_user_id'],
     authUrlPattern: 'login|passport|sso',
   },
   kimi: {
