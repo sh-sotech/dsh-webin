@@ -30,6 +30,7 @@
  *   - 含 UUID；纯数字；
  *   - 路径 / URL / 以文件扩展名结尾；
  *   - 全小写的连字符/下划线短语（kebab / snake）；
+ *   - 全小写、只用点或连字符分隔的标识符（`dsh-webin.float.drawer` 这类本机存储键）；
  *   - 纯字母的驼峰词（`exposeModelsInPicker` 这类设置项键名）；
  *   - 含占位词（test、dummy、example、synthetic、redacted…）；
  *   - 配置文件里不带引号的点分标识符（`process.env.X` 这类引用）。
@@ -80,6 +81,11 @@ const PATH_LIKE = /:\/\/|\\\\|^[A-Za-z]:[\\/]|^[.~]?\/|\.[A-Za-z0-9]{1,5}$/
 const KEBAB_SNAKE = /^[a-z0-9]+(?:[-_][a-z0-9]+)*$/
 /** 驼峰词：每个大写字母后面都跟着小写 —— 随机混合大小写的令牌几乎不会长这样（而且令牌通常带数字）。 */
 const CAMEL_WORDS = /^(?:[a-z]+|[A-Z][a-z]+)+$/
+/**
+ * 小写的点分 / 连字符标识符：`dsh-webin.float.drawer` 这种命名空间式的键名。
+ * 没有大写、没有数字 —— 令牌不会长这样（带点的值不算 kebab，所以要单列一条）。
+ */
+const DOTTED_LOWER = /^[a-z]+(?:[.-][a-z]+)*$/
 const MARKER =
   /(test|dummy|fake|sample|example|placeholder|your[_-]|xxxx|todo|redacted|synthetic|not[_-]?real|revoked|expired|replace[_-]?me|change[_-]?me)/i
 const DOTTED_IDENT = /^[A-Za-z_$][\w$]*(?:\.[A-Za-z_$][\w$]*)+$/
@@ -111,6 +117,7 @@ function benign(v) {
   if (DIGITS_ONLY.test(v)) return '纯数字'
   if (PATH_LIKE.test(v)) return '路径 / URL'
   if (isKebabSnake(v)) return '小写短语'
+  if (DOTTED_LOWER.test(v)) return '小写点分标识符'
   if (CAMEL_WORDS.test(v)) return '驼峰词'
   if (MARKER.test(v)) return '含占位词'
   return ''
@@ -212,6 +219,8 @@ console.log('[1] 自检：规则确实会拦（样本运行时随机生成，不
   check('测试夹具 {"value":"test-token"}', rules(`userToken: '{"value":"test-token"}'`), [])
   check('路径 / 文件名', rules(`token: 'scripts/verify-live.mjs'; p = './lib/index.js'`), [])
   check('驼峰设置的键名', rules(`key: 'exposeModelsInPicker'`), [])
+  check('小写点分的本机存储键', rules(`const DRAWER_STORAGE_KEY = 'dsh-webin.float.drawer'`), [])
+  check('带点但混了大小写和数字的仍拦', rules(`const API_KEY = 'webin.${tok.slice(0, 30)}'`), ['R1 命名赋值'])
   check('合成样本（含 synthetic / test）', rules(`wrap('synthetic-user-token-for-unit-test-0123456789')`), [])
   check('配置里引用环境变量', rules(`token: process.env.DSH_WEBIN_TOKEN`, { config: true }), [])
   check('比较语句 `token === <值>` 不当赋值', rules(`if (token === '${tok}') noop()`), ['R3 无上下文长串'])

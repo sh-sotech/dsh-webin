@@ -286,8 +286,8 @@ function isPlatformId(platform: string): boolean {
 }
 
 /**
- * 读某平台的会话列表（浮窗右栏用）。文件不存在 = 这个平台还没有会话 ⇒ 空列表。
- * 读不了 / 解析不了 ⇒ 空列表 + problems，**不抛异常**（右栏要能显示空态和原因）。
+  * 读某平台的会话列表（浮窗的会话抽屉用）。文件不存在 = 这个平台还没有会话 ⇒ 空列表。
+  * 读不了 / 解析不了 ⇒ 空列表 + problems，**不抛异常**（抽屉要能显示空态和原因）。
  */
 function readSessionRows(platform: string): { rows: SessionRow[]; problems: string[] } {
   const path = sessionsPath(platform)
@@ -953,7 +953,7 @@ export async function apply(ctx: {
       }
 
       /**
-       * ## GET /sessions/<platform> —— 浮窗右栏的会话列表（只读）
+        * ## GET /sessions/<platform> —— 浮窗会话抽屉的会话列表（只读）
        *
        * 数据就是发送链路一直在维护的 `~/.dsh/webin/sessions/<platform>.json`
        * （`cursorStore`），不另存一份。文件不存在 = 还没有会话，返回空数组（不是错误）。

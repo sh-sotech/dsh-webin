@@ -45,17 +45,22 @@ import { DEFAULT_CONFIG, describeConfig, LIMITS, type WebinConfig } from '../sha
 import { snapshotLooksLoggedIn } from '../shared/auth-snapshot'
 import { currentVersion, formatBuiltAt } from '../shared/version'
 import {
+  DRAWER_STORAGE_KEY,
+  DRAWER_WIDTH,
   MODE_STORAGE_KEY,
   NOTE_MAX_LENGTH,
   RECT_STORAGE_KEY,
   clampFloatRect,
   defaultFloatRect,
   displaySessionKey,
+  drawerStorageValue,
   formatSessionTime,
   hostBoxFor,
   moveFloatRect,
+  nextDrawerOpen,
   nextMode,
   normalizeSessionRows,
+  parseDrawerOpen,
   parseMode,
   parseFloatRect,
   resizeFloatRect,
@@ -549,9 +554,10 @@ const CSS = `
   font:var(--dsw-font-xxs-12);color:var(--dsw-alias-label-quaternary);text-decoration:underline;
   text-underline-offset:2px;text-decoration-color:color-mix(in srgb,currentColor 40%,transparent)}
 .ldw-linkbtn:hover{color:var(--dsw-alias-label-secondary)}
-/* ── 浮窗（QQ 式中间层）：标题栏 + 三栏 ──
-   结构固定为 标题栏 / [左平台｜中网页｜右会话] / 缩放角 / 头像。
-   标签模式下只有中栏可见（其余 display:none），DOM 节点不增减、不挪位。 */
+/* ── 浮窗（QQ 式中间层）：标题栏 + 整窗网页 + 会话抽屉 ──
+   结构固定为 标题栏 / [网页｜会话抽屉（盖在网页上）] / 缩放角 / 头像。
+   网页区占满浮窗宽度：抽屉是 absolute 覆盖层，不参与挤压（第一版的三栏把网页挤得没法读）。
+   标签模式下标题栏与抽屉 display:none，网页所在的子树不动，DOM 节点不挪位。 */
 .webin-host.webin-float{border-radius:12px;
   box-shadow:0 12px 40px color-mix(in srgb,#000 34%,transparent),0 0 0 .5px var(--dsw-alias-border-l2)}
 .webin-title{flex:none;display:flex;align-items:center;gap:4px;height:36px;padding:0 6px 0 12px;box-sizing:border-box;
@@ -560,22 +566,18 @@ const CSS = `
   font:var(--dsw-font-xxs-12);color:var(--dsw-alias-label-secondary)}
 .webin-title-name{flex:auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;
   color:var(--dsw-alias-label-primary);font-weight:540}
-.webin-body{flex:auto;min-height:0;display:flex}
+.webin-body{position:relative;flex:auto;min-height:0;display:flex}
 .webin-center{position:relative;flex:auto;min-width:0;min-height:0;display:flex;flex-direction:column}
-.webin-side{flex:none;display:flex;flex-direction:column;gap:2px;min-height:0;box-sizing:border-box;overflow:auto;
-  background:var(--dsw-alias-bg-layer-1)}
-.webin-side-l{width:132px;padding:6px;border-right:.5px solid var(--dsw-alias-border-l3)}
-.webin-side-r{width:240px;padding:8px;gap:6px;border-left:.5px solid var(--dsw-alias-border-l3)}
-.webin-side-h{flex:none;font:var(--dsw-font-xxxs-11);color:var(--dsw-alias-label-tertiary);padding:2px 6px 4px}
-.webin-plat{display:flex;align-items:center;gap:7px;height:30px;padding:0 8px;border-radius:7px;cursor:pointer;
-  border:0;background:transparent;width:100%;text-align:left;
-  font:var(--dsw-font-xxs-12);color:var(--dsw-alias-label-secondary)}
-.webin-plat:hover{background:var(--dsw-alias-interactive-bg-hover)}
-.webin-plat.on{background:color-mix(in srgb,var(--dsw-alias-state-business-primary) 12%,transparent);
-  color:var(--dsw-alias-label-primary)}
-.webin-plat:focus-visible,.webin-avatar:focus-visible{outline:2px solid color-mix(in srgb,var(--dsw-alias-state-business-primary) 70%,transparent);
+.webin-avatar:focus-visible{outline:2px solid color-mix(in srgb,var(--dsw-alias-state-business-primary) 70%,transparent);
   outline-offset:1px}
-.webin-plat-name{flex:auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+/* 会话抽屉：盖在网页右侧（absolute，相对 .webin-body），宽度由 DRAWER_WIDTH 在行内给出。
+   默认收起（display:none）；展开时 .webin-center 的宽度不变，只是右边被遮住一截。 */
+.webin-drawer{position:absolute;top:0;right:0;bottom:0;z-index:3;
+  display:flex;flex-direction:column;gap:6px;padding:8px;box-sizing:border-box;overflow:auto;
+  background:var(--dsw-alias-bg-layer-1);border-left:.5px solid var(--dsw-alias-border-l3);
+  box-shadow:-8px 0 24px color-mix(in srgb,#000 14%,transparent)}
+.webin-drawer-h{flex:none;display:flex;align-items:center;gap:4px;
+  font:var(--dsw-font-xxxs-11);color:var(--dsw-alias-label-tertiary);padding:2px 0 4px 6px}
 .webin-sess{display:flex;flex-direction:column;gap:3px;padding:7px 8px;border-radius:8px;
   border:.5px solid var(--dsw-alias-border-l1);
   background:color-mix(in srgb,var(--dsw-alias-bg-layer-2) 60%,transparent)}
@@ -590,7 +592,8 @@ const CSS = `
 .webin-sess-note input:focus{outline:1px solid color-mix(in srgb,var(--dsw-alias-state-business-primary) 60%,transparent)}
 .webin-empty{padding:10px 8px;font:var(--dsw-font-xxxs-11);color:var(--dsw-alias-label-tertiary);
   line-height:1.6;text-align:center}
-.webin-resize{position:absolute;right:0;bottom:0;width:16px;height:16px;cursor:nwse-resize;touch-action:none;z-index:2}
+/* 缩放柄的层级要高于会话抽屉（z-index:3）：抽屉展开时右下角仍要能拖。 */
+.webin-resize{position:absolute;right:0;bottom:0;width:16px;height:16px;cursor:nwse-resize;touch-action:none;z-index:4}
 /* 头像挂在宿主里面（宿主隐藏时它自己 visibility:visible 重新露出来），不需要第二个挂载点 */
 .webin-avatar{position:fixed;right:20px;bottom:20px;width:48px;height:48px;border-radius:50%;cursor:pointer;
   visibility:visible;border:.5px solid var(--dsw-alias-border-l2);background:var(--dsw-alias-bg-layer-1);
@@ -920,7 +923,7 @@ interface DragState {
   origin: FloatRect
 }
 
-/** 右栏会话列表的读取状态。 */
+/** 会话抽屉（浮窗右侧）里会话列表的读取状态。 */
 interface SessionsState {
   platform: string
   rows: SessionRow[]
@@ -943,6 +946,25 @@ function writeFloatMode(mode: WindowMode): void {
   try {
     if (mode === 'tab') window.localStorage.removeItem(MODE_STORAGE_KEY)
     else window.localStorage.setItem(MODE_STORAGE_KEY, mode)
+  } catch {
+    /* 隐私模式：记不住不影响本次会话 */
+  }
+}
+
+/** 读上次会话抽屉是否展开；没有记录 / 读不了 ⇒ 收起（默认）。 */
+function readDrawerOpen(): boolean {
+  try {
+    return parseDrawerOpen(window.localStorage.getItem(DRAWER_STORAGE_KEY))
+  } catch {
+    return false
+  }
+}
+
+function writeDrawerOpen(open: boolean): void {
+  try {
+    const value = drawerStorageValue(open)
+    if (value === null) window.localStorage.removeItem(DRAWER_STORAGE_KEY)
+    else window.localStorage.setItem(DRAWER_STORAGE_KEY, value)
   } catch {
     /* 隐私模式：记不住不影响本次会话 */
   }
@@ -1312,6 +1334,8 @@ export function LdwHost(): unknown {
    * 见 `src/shared/float-window.ts` 顶部说明 —— 三种模式下 webview 的挂载节点不动。
    */
   const [mode, setMode] = useState<WindowMode>(() => readFloatMode())
+  /** 会话抽屉是否展开（只在浮窗模式下可见；展开状态记在本机，下次打开浮窗保持）。 */
+  const [drawerOpen, setDrawerOpen] = useState<boolean>(() => readDrawerOpen())
   /** 视口尺寸：浮窗矩形按它收边，窗口缩放时重新量。 */
   const [viewport, setViewport] = useState<Viewport>(() => readViewport())
   /** 浮窗矩形（视口坐标）。 */
@@ -1325,6 +1349,10 @@ export function LdwHost(): unknown {
   useEffect(() => {
     writeFloatMode(mode)
   }, [mode])
+
+  useEffect(() => {
+    writeDrawerOpen(drawerOpen)
+  }, [drawerOpen])
 
   useEffect(() => {
     const onResize = (): void => setViewport(readViewport())
@@ -1408,46 +1436,11 @@ export function LdwHost(): unknown {
     setDiagnosis('')
   }
 
-  /** 浮窗左栏：各平台的登录态 / 在线情况（host 的 /providers，每 5 秒刷新；只在浮窗模式拉）。 */
-  const [platformState, setPlatformState] = useState<{ loggedIn: string[]; online: string[] }>({
-    loggedIn: [],
-    online: [],
-  })
-  /** 浮窗右栏：当前平台的会话列表。 */
+  /** 浮窗会话抽屉：当前平台的会话列表。 */
   const [sessions, setSessions] = useState<SessionsState>(EMPTY_SESSIONS)
-  /** 右栏里正在编辑 / 保存失败的备注（按会话键）。 */
+  /** 抽屉里正在编辑 / 保存失败的备注（按会话键）。 */
   const [noteDraft, setNoteDraft] = useState<Record<string, string>>({})
   const [noteError, setNoteError] = useState<Record<string, string>>({})
-
-  useEffect(() => {
-    if (mode !== 'float') return
-    let stopped = false
-    const load = (): void => {
-      void fetchJson('/dsh-webin/api/providers')
-        .then(async (res) => {
-          if (res === undefined || !res.ok) return undefined
-          return (await res.json().catch(() => undefined)) as
-            | { loggedInPlatforms?: unknown; clients?: unknown }
-            | undefined
-        })
-        .then((data) => {
-          if (stopped || data === undefined) return
-          setPlatformState({
-            loggedIn: Array.isArray(data.loggedInPlatforms) ? data.loggedInPlatforms.map(String) : [],
-            online: Array.isArray(data.clients)
-              ? data.clients.map((c) => String((c as { platform?: unknown })?.platform ?? ''))
-              : [],
-          })
-        })
-        .catch(() => undefined)
-    }
-    load()
-    const timer = window.setInterval(load, 5000)
-    return () => {
-      stopped = true
-      window.clearInterval(timer)
-    }
-  }, [mode])
 
   const loadSessions = useMemo(
     () =>
@@ -4443,7 +4436,7 @@ const EARLY_GIVE_UP_MS = 120_000
     height: `${box.height}px`,
     visibility: box.visible ? 'visible' : 'hidden',
   }
-  /** 浮窗专属的子元素（标题栏 / 左右栏 / 缩放角）只在浮窗模式占位；DOM 节点始终存在。 */
+  /** 浮窗专属的子元素（标题栏 / 会话抽屉 / 缩放角）只在浮窗模式占位；DOM 节点始终存在。 */
   const floatShown = mode === 'float'
   const sessionsState = sessionListState(sessions)
 
@@ -4487,6 +4480,18 @@ const EARLY_GIVE_UP_MS = 120_000
         [
           createElement('span', { className: loggedIn ? 'webin-dot ok' : 'webin-dot', key: 'dot' }),
           createElement('span', { className: 'webin-title-name', key: 'name' }, `${provider.name} · 网页版对话`),
+          /** 「会话」：展开 / 收起右侧的会话抽屉（抽屉盖在网页上，不挤窄网页）。 */
+          createElement(
+            'button',
+            {
+              className: drawerOpen ? 'webin-act webin-act-primary' : 'webin-act',
+              key: 'drawer',
+              title: drawerOpen ? '收起会话列表' : '展开会话列表（盖在网页右侧，不挤窄网页）',
+              'aria-expanded': drawerOpen,
+              onClick: () => setDrawerOpen((prev) => nextDrawerOpen(prev, 'toggle')),
+            },
+            '会话',
+          ),
           createElement(
             'button',
             {
@@ -4514,41 +4519,11 @@ const EARLY_GIVE_UP_MS = 120_000
         ],
       ),
       createElement('div', { className: 'webin-body', key: 'body' }, [
-        /** 左栏：平台列表 + 登录态徽标（当前平台用实时探测值，其余用 host 的快照判定）。 */
-        createElement(
-          'div',
-          { className: 'webin-side webin-side-l', key: 'left', style: { display: floatShown ? 'flex' : 'none' } },
-          [
-            createElement('div', { className: 'webin-side-h', key: 'h' }, '平台'),
-            ...registryRef.current.all().map((p) => {
-              const live = p.id === platformId
-              const isLogged = live ? loggedIn : platformState.loggedIn.includes(p.id)
-              const online = live || platformState.online.includes(p.id)
-              return createElement(
-                'button',
-                {
-                  key: p.id,
-                  className: live ? 'webin-plat on' : 'webin-plat',
-                  title: p.homeUrl,
-                  onClick: () => {
-                    if (p.id !== platformId) switchPlatform(p.id)
-                  },
-                },
-                [
-                  createElement('span', {
-                    key: 'dot',
-                    className: isLogged ? 'webin-dot ok' : online ? 'webin-dot wait' : 'webin-dot',
-                    style: { flex: 'none' },
-                  }),
-                  createElement('span', { className: 'webin-plat-name', key: 'name' }, p.name),
-                ],
-              )
-            }),
-          ],
-        ),
+        // 第二版浮窗去掉了常驻的左平台栏（平台切换用工具条上的下拉，登录态看工具条上的徽标），
+        // 网页区因此占满整个浮窗宽度 —— 用户反馈第一版「字体大、UI 挤在一起，没法有效阅读」。
         // ⚠️ 中栏：下面这组子节点（工具条 / 未登录提示 / guest / 状态层）就是原来宿主的直接子节点，
         //    只是多包了两层（body → center）。**三种模式下这棵树的结构都不变**，所以 guest 不会重载；
-        //    标签模式下左右栏 display:none，中栏铺满，观感与改动前一致。
+        //    标签模式下标题栏与抽屉 display:none，中栏铺满，观感与改动前一致。
         createElement('div', { className: 'webin-center', key: 'center' }, [
       createElement('div', { className: 'webin-bar', key: 'bar' }, [
         /**
@@ -4831,15 +4806,35 @@ const EARLY_GIVE_UP_MS = 120_000
             `【最后一条抓取】${lastReply.slice(0, 400)}${lastReply.length > 400 ? '…' : ''}`,
           ),
         ]),
-        /** 右栏：当前平台的会话列表（只展示 + 可写备注；v1 不联动，点它不会跳转）。 */
+        /** 会话抽屉：当前平台的会话列表（只展示 + 可写备注；点条目不会跳转）。
+ *  浮窗专属、默认收起；展开时盖在网页右侧（absolute），网页宽度不变。 */
         createElement(
           'div',
-          { className: 'webin-side webin-side-r', key: 'right', style: { display: floatShown ? 'flex' : 'none' } },
+          {
+            className: 'webin-drawer',
+            key: 'drawer',
+            style: { display: floatShown && drawerOpen ? 'flex' : 'none', width: DRAWER_WIDTH },
+          },
           [
             createElement(
               'div',
-              { className: 'webin-side-h', key: 'h' },
-              sessionsState === 'list' ? `会话（${sessions.rows.length}）` : '会话',
+              { className: 'webin-drawer-h', key: 'h' },
+              createElement(
+                'span',
+                { key: 'label' },
+                sessionsState === 'list' ? `会话（${sessions.rows.length}）` : '会话',
+              ),
+              createElement('span', { className: 'webin-spacer', key: 'spacer' }),
+              createElement(
+                'button',
+                {
+                  className: 'webin-act',
+                  key: 'close',
+                  title: '收起会话列表（标题栏的「会话」可以再展开）',
+                  onClick: () => setDrawerOpen(false),
+                },
+                '收起',
+              ),
             ),
             ...(sessionsState === 'loading'
               ? [createElement('div', { className: 'webin-empty', key: 'loading' }, '读取中…')]

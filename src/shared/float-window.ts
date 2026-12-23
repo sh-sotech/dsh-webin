@@ -7,7 +7,8 @@
  * ## 三种模式
  *
  *   - `tab`       默认。宿主贴在「网页版对话」标签的占位符上 —— 原有行为，老用户无感。
- *   - `float`     独立浮窗：宿主按用户拖出来的矩形摆放（左：平台 / 中：网页 / 右：会话），
+ *   - `float`     独立浮窗：宿主按用户拖出来的矩形摆放。**整窗就是那张网页**（工具条 + webview，
+ *                 与标签页是同一套布局）；会话列表是从右侧盖出来的抽屉，不挤窄网页。
  *                 不隐藏 DSH 输入框、不加遮罩。
  *   - `minimized` 收成右下角头像：宿主移出视口并 `visibility:hidden`，**webview 不卸载**。
  *
@@ -32,9 +33,18 @@ export type ModeAction =
 
 export const WINDOW_MODES: readonly WindowMode[] = ['tab', 'float', 'minimized']
 
-/** localStorage 键：模式 / 矩形（记不住只是「下次回到默认」，不影响本次会话）。 */
+/**
+ * localStorage 键：模式 / 矩形 / 会话抽屉（记不住只是「下次回到默认」，不影响本次会话）。
+ *
+ * 矩形的键带 `.v2`：第一版浮窗是窄三栏，那时存的矩形是按三栏调的；第二版整窗放网页，
+ * 旧矩形读回来只会让窗口比新的默认值小一圈，所以换键让它一次性回到新默认值。
+ */
 export const MODE_STORAGE_KEY = 'dsh-webin.float.mode'
-export const RECT_STORAGE_KEY = 'dsh-webin.float.rect'
+export const RECT_STORAGE_KEY = 'dsh-webin.float.rect.v2'
+/** 会话抽屉是否展开：只存 `'open'`，没有记录 / 其它值都按收起处理。 */
+export const DRAWER_STORAGE_KEY = 'dsh-webin.float.drawer'
+/** 会话抽屉的宽度（盖在网页右侧，不占布局）。 */
+export const DRAWER_WIDTH = 260
 
 export interface FloatRect {
   left: number
@@ -66,11 +76,14 @@ export interface TabRect {
   visible?: boolean
 }
 
-/** 浮窗最小 / 默认尺寸。 */
+/** 浮窗最小尺寸 / 默认尺寸的上限（默认尺寸按视口比例算，再被这里封顶）。 */
 export const FLOAT_MIN_WIDTH = 480
 export const FLOAT_MIN_HEIGHT = 320
-export const FLOAT_DEFAULT_WIDTH = 960
-export const FLOAT_DEFAULT_HEIGHT = 680
+export const FLOAT_DEFAULT_WIDTH = 1280
+export const FLOAT_DEFAULT_HEIGHT = 860
+/** 默认尺寸占视口的比例：宽 80%、高 82%（第一版是 62% × 72%，网页被挤得看不清）。 */
+export const FLOAT_DEFAULT_WIDTH_RATIO = 0.8
+export const FLOAT_DEFAULT_HEIGHT_RATIO = 0.82
 /** 默认位置离视口右边缘的距离（偏右下，像 QQ）。 */
 export const FLOAT_EDGE_MARGIN = 24
 /** 拖动时至少留在视口里的宽度 / 高度（保证标题栏还能抓回来）。 */
@@ -107,12 +120,18 @@ export function nextMode(mode: WindowMode, action: ModeAction): WindowMode {
   }
 }
 
-/** 默认矩形：偏右下、占视口约 62% × 72%，不小于最小尺寸、不超出视口。 */
+/** 默认矩形：偏右下、占视口约 80% × 82%（封顶 1280 × 860），不小于最小尺寸、不超出视口。 */
 export function defaultFloatRect(viewport: Viewport): FloatRect {
   const vw = Math.max(1, finite(viewport?.width) ? viewport.width : 1280)
   const vh = Math.max(1, finite(viewport?.height) ? viewport.height : 800)
-  const width = Math.min(vw, Math.max(FLOAT_MIN_WIDTH, Math.min(FLOAT_DEFAULT_WIDTH, Math.round(vw * 0.62))))
-  const height = Math.min(vh, Math.max(FLOAT_MIN_HEIGHT, Math.min(FLOAT_DEFAULT_HEIGHT, Math.round(vh * 0.72))))
+  const width = Math.min(
+    vw,
+    Math.max(FLOAT_MIN_WIDTH, Math.min(FLOAT_DEFAULT_WIDTH, Math.round(vw * FLOAT_DEFAULT_WIDTH_RATIO))),
+  )
+  const height = Math.min(
+    vh,
+    Math.max(FLOAT_MIN_HEIGHT, Math.min(FLOAT_DEFAULT_HEIGHT, Math.round(vh * FLOAT_DEFAULT_HEIGHT_RATIO))),
+  )
   return {
     left: Math.max(0, Math.round(vw - width - FLOAT_EDGE_MARGIN * 2)),
     top: Math.max(0, Math.round((vh - height) / 2)),
@@ -244,6 +263,30 @@ export function shouldStartDrag(target: DragTargetLike | null | undefined): bool
   return true
 }
 
+/** 从 localStorage 读出来的原始值 → 会话抽屉是否展开。只有 `'open'` 算展开（默认收起）。 */
+export function parseDrawerOpen(value: unknown): boolean {
+  return value === 'open'
+}
+
+/** 会话抽屉的开关（纯函数）：`toggle` 取反，`open` / `close` 直接定值。 */
+export function nextDrawerOpen(open: boolean, action: 'toggle' | 'open' | 'close'): boolean {
+  switch (action) {
+    case 'open':
+      return true
+    case 'close':
+      return false
+    case 'toggle':
+      return !open
+    default:
+      return open
+  }
+}
+
+/** 写回 localStorage 的值：展开存 `'open'`，收起不存（默认状态不留键）。 */
+export function drawerStorageValue(open: boolean): string | null {
+  return open ? 'open' : null
+}
+
 /**
  * 三种模式下宿主的盒子。
  *
@@ -265,7 +308,7 @@ export function hostBoxFor(mode: WindowMode, tab: TabRect | null, float: FloatRe
 }
 
 // ---------------------------------------------------------------------------
-// 会话列表（浮窗右栏）
+// 会话列表（浮窗的会话抽屉）
 // ---------------------------------------------------------------------------
 
 /** 备注长度上限（字符）。 */
@@ -324,7 +367,7 @@ function toSessionRow(key: string, raw: unknown, problems: string[]): SessionRow
 /**
  * 解析会话映射文件（`{ "sessions": { "<key>": { sentCount, at, chatUrl?, note? } } }`）。
  *
- * - 文件不是对象 / `sessions` 不是对象 ⇒ 空列表 + problems（**不抛异常**：右栏要能显示空态）
+ * - 文件不是对象 / `sessions` 不是对象 ⇒ 空列表 + problems（**不抛异常**：抽屉要能显示空态）
  * - 坏掉的条目跳过并记 problem，好的照常列出
  * - 按最后活动时间倒序（最近的在最上面）
  */
@@ -363,7 +406,7 @@ export function normalizeSessionRows(value: unknown): SessionRow[] {
   return out
 }
 
-/** 右栏该显示什么：读取中 / 读失败 / 空态 / 列表。 */
+/** 会话抽屉该显示什么：读取中 / 读失败 / 空态 / 列表。 */
 export type SessionListState = 'loading' | 'error' | 'empty' | 'list'
 
 export function sessionListState(state: {
