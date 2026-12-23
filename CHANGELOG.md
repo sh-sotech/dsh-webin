@@ -23,6 +23,12 @@
   `??` 短路而没有触发；现在改成与 `diffPrompt().commit()` 同一算法的写法：
   `options.messages.length`，以及 `system` 去首尾空白后的指纹。
 
+### 校验
+
+- `scripts/verify-scope.mjs`（新增）：用 TypeScript 编译器 API 进程内检查 host 入口，
+  只对「找不到名字」（TS2304 / TS2552）判失败 —— 这类错构建查不出来、运行到才炸。
+  已挂进 `npm run check`（`npm run verify:scope` 可单跑）。client 入口暂未纳入（有 3 处既有的同类报告待查）。
+
 ## v0.3.1
 
 ### 修复：非 DeepSeek 平台永远显示「未登录」（腾讯元宝、通义千问等）
