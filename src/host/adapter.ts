@@ -1859,11 +1859,14 @@ export function createAdapter(deps: AdapterDeps) {
        * （当前平台 → 最近用过 → 默认 → 第一个已登录）。
        */
       if (provider === AUTO_ROUTE) {
-        const picked = pickAutoPlatform()
-        if (picked === undefined) {
-          deps.logger?.debug?.('所有网页版平台都未登录，总路由不列模型')
-          return Promise.resolve([])
-        }
+        /**
+         * 单入口**不依赖登录快照才显示**。
+         *
+         * 用户刚勾选「在模型选择器里显示网页版模型」时，浏览器可能尚未
+         * 完成心跳/快照写回；若这里先调用 pickAutoPlatform()，入口会被
+         * 错误隐藏，用户看到「勾选了但没有任何模型」。登录门禁延迟到
+         * resolveModel / prepareCall / streamOnce 真正发送时处理。
+         */
         return Promise.resolve([
           {
             provider: AUTO_ROUTE,
