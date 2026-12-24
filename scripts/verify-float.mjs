@@ -88,6 +88,9 @@ const {
   displaySessionKey,
   shortUrl,
   shouldStartDrag,
+  parseFloatFontSize,
+  nextFloatFontSize,
+  floatFontScale,
 } = pure
 const pureOk = typeof parseMode === 'function'
 if (!pureOk) {
@@ -156,6 +159,16 @@ check('minimized + restore ⇒ float', nextMode('minimized', 'restore'), 'float'
 check('未知动作 ⇒ 保持原模式', nextMode('minimized', 'no-such-action'), 'minimized')
 check('两态循环：最小化 → 浮窗', nextCycleMode('minimized'), 'float')
 check('两态循环：浮窗 → 最小化', nextCycleMode('float'), 'minimized')
+
+console.log('[1b] 字号三档与归档地址')
+check('非法字号回落 medium', parseFloatFontSize('huge'), 'medium')
+check('缺失字号回落 medium', parseFloatFontSize(null), 'medium')
+check('小 → 中', nextFloatFontSize('small'), 'medium')
+check('中 → 大', nextFloatFontSize('medium'), 'large')
+check('大 → 小', nextFloatFontSize('large'), 'small')
+check('小档缩放 0.85', floatFontScale('small'), 0.85)
+check('中档缩放 1', floatFontScale('medium'), 1)
+check('大档缩放 1.15', floatFontScale('large'), 1.15)
 
 console.log('[2] 浮窗矩形（默认值 / 收边 / 拖动 / 缩放 / 持久化解析）')
 const def = defaultFloatRect(VP)
@@ -313,6 +326,11 @@ check('产物有模式 / 矩形持久化键（无抽屉键）', ['dsh-webin.floa
 check('矩形的键升到 v2（第一版按三栏存的矩形不再读回）', clientLib.includes('dsh-webin.float.' + 'rect.v2'), true)
 check('不再注册「+」菜单 commandUi 贡献', !clientSrc.includes('commandUi') && !clientLib.includes('popupSelect'), true)
 check('产物保留设置页桥 panelBridge（去登录/打开浮窗仍用）', clientLib.includes('panelBridge'), true)
+check('工具条已移除归档入口（归档功能 v0.3.12 全量下线）', clientSrc.includes("key: 'archive'") || clientSrc.includes("LDW_API}/archive"), false)
+check('客户端不再注入 sidebarRight 能力', clientSrc.includes('sidebarRightRef.current') || clientSrc.includes("sidebar.openTab('files')") || clientSrc.includes('buildArchiveFileAddress'), false)
+check('客户端注入声明只剩 slots', clientSrc.includes("export const inject = ['slots']") && !clientSrc.includes("export const inject = ['slots', 'sidebarRight']"), true)
+check('字号三档持久化键与三档循环存在', (clientSrc.includes('dsh-webin.float.font-size') || sharedSrc.includes('dsh-webin.float.font-size')) && clientSrc.includes('nextFloatFontSize') && /small/.test(sharedSrc) && /medium/.test(sharedSrc) && /large/.test(sharedSrc), true)
+check('guest 重载时重新注入字号', clientSrc.includes('buildGuestFontScript') && clientSrc.includes('fontSizeRef.current') && clientSrc.includes("addEventListener('dom-ready'"), true)
 const guestLine = "createElement('div', { className: 'webin-guest', key: 'guest', ref: guestRef })"
 check('guest 容器仍是源码里无条件渲染的同一行（切模式不重载网页的前提）', clientSrc.split(guestLine).length, 2)
 check('宿主盒子只由 hostBoxFor 计算', clientSrc.includes('const box = hostBoxFor(mode, floatRect)'), true)

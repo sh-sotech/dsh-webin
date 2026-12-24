@@ -101,24 +101,6 @@ export interface WebinConfig {
   // ---- 诊断 ----
   /** 是否输出详细日志（派发/游标/解析细节）。 */
   verboseLog: boolean
-
-  // ---- 归档 ----
-  /**
-   * 是否把经 DSH 发出的每一轮对话（提示 + 回复）归档成 Markdown 文档。
-   *
-   * ## ⚠️ 默认**关** —— 归档会把网页版对话原文写到用户磁盘上，
-   * 这属于「用户没要求就不该发生」的副作用：关着时**不建目录、不写文件**。
-   */
-  archiveEnabled: boolean
-  /**
-   * 归档目录。
-   *
-   * - 空串（默认）= `~/Documents/dsh-webin-archive`
-   * - 支持 `~` 开头（展开成用户主目录）
-   * - 相对路径按**用户主目录**解析（不按进程工作目录 —— host 的 cwd 不可预期）
-   * - 目录不存在时自动创建
-   */
-  archiveDir: string
 }
 
 /** 每个数值字段的边界。超出即拒绝并说明原因。 */
@@ -133,11 +115,6 @@ export const LIMITS: Record<string, { min: number; max: number; unit: string; la
   claimGraceMs: { min: 1_000, max: 600_000, unit: 'ms', label: '无人领活宽限' },
   toolResultLimit: { min: 200, max: 200_000, unit: '字符', label: '工具结果截断' },
   snapshotIntervalMs: { min: 5_000, max: 3_600_000, unit: 'ms', label: '快照保存间隔' },
-}
-
-/** 每个文本字段的边界。超出即拒绝并说明原因。 */
-export const TEXT_LIMITS: Record<string, { maxLength: number; label: string }> = {
-  archiveDir: { maxLength: 1024, label: '归档目录' },
 }
 
 /**
@@ -188,10 +165,6 @@ export const DEFAULT_CONFIG: WebinConfig = {
   exposeModelsInPicker: false,
   snapshotIntervalMs: 30_000,
   verboseLog: false,
-  /** 默认关：见 `WebinConfig.archiveEnabled`。 */
-  archiveEnabled: false,
-  /** 空 = `~/Documents/dsh-webin-archive`。 */
-  archiveDir: '',
 }
 
 /** 校验结果。 */
@@ -232,20 +205,15 @@ export function checkConfig(raw: unknown): ConfigCheck {
       continue
     }
 
-    // 文本字段（归档目录）。必须排在数值分支**之前** —— 否则字符串会被 Number() 成 NaN 当非法数字。
+    // 文本字段。必须排在数值分支**之前** —— 否则字符串会被 Number() 成 NaN 当非法数字。
     if (typeof fallback === 'string') {
       if (typeof value !== 'string') {
         problems.push({ field: key, reason: `应为字符串，收到 ${typeof value}`, fellBackTo: fallback })
         continue
       }
       const text = value.trim()
-      const limit = TEXT_LIMITS[key]
       if (text.includes('\u0000')) {
         problems.push({ field: key, reason: '含非法字符（NUL）', fellBackTo: fallback })
-        continue
-      }
-      if (limit !== undefined && text.length > limit.maxLength) {
-        problems.push({ field: key, reason: `超过 ${limit.maxLength} 字符`, fellBackTo: fallback })
         continue
       }
       out[key] = text as never
@@ -311,7 +279,6 @@ export function describeConfig(config: WebinConfig): string {
     `超时 ${Math.round(config.replyTimeoutMs / 1000)}s`,
     config.enableTools ? '工具 开' : '工具 关',
     config.exposeModelsInPicker ? '选择器 列模型' : '选择器 只开面板',
-    config.archiveEnabled ? '归档 开' : '归档 关',
   ]
   return parts.join('，')
 }

@@ -1,4 +1,4 @@
-/**
+﻿/**
  * 浮窗（QQ 式中间层）的纯函数部分：模式状态机、浮窗矩形几何、会话列表解析。
  *
  * 这里**不碰 DOM、不碰 React** —— 离线回归脚本（`scripts/verify-float.mjs`）
@@ -37,6 +37,30 @@ export const WINDOW_MODES: readonly WindowMode[] = ['float', 'minimized']
  */
 export const MODE_STORAGE_KEY = 'dsh-webin.float.mode'
 export const RECT_STORAGE_KEY = 'dsh-webin.float.rect.v2'
+export type FloatFontSize = 'small' | 'medium' | 'large'
+export const FONT_SIZE_STORAGE_KEY = 'dsh-webin.float.font-size'
+export const FLOAT_FONT_SIZES: readonly FloatFontSize[] = ['small', 'medium', 'large']
+
+export function parseFloatFontSize(value: unknown): FloatFontSize {
+  return typeof value === 'string' && (FLOAT_FONT_SIZES as readonly string[]).includes(value)
+    ? (value as FloatFontSize)
+    : 'medium'
+}
+
+export function nextFloatFontSize(value: unknown): FloatFontSize {
+  const current = parseFloatFontSize(value)
+  if (current === 'small') return 'medium'
+  if (current === 'medium') return 'large'
+  return 'small'
+}
+
+export function floatFontScale(size: unknown): number {
+  const parsed = parseFloatFontSize(size)
+  if (parsed === 'small') return 0.85
+  if (parsed === 'large') return 1.15
+  return 1
+}
+
 export interface FloatRect {
   left: number
   top: number

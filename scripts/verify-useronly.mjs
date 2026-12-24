@@ -89,8 +89,15 @@ console.log('[3] adapter：短路必须在拼装之前 return')
 {
   check('options 收了 userOnly?: boolean', /userOnly\?: boolean/.test(adapterSrc))
   check('分支条件就是 options.userOnly === true', /if \(options\.userOnly === true\) \{/.test(adapterSrc))
-  check("取最后一条 user 消息", /m\.role === 'user'/.test(adapterSrc))
-  check('原文走 normalizeNewlines + contentToText', /normalizeNewlines\(contentToText\(lastUser\.content\)\)\.trim\(\)/.test(adapterSrc))
+  check("扫 user 消息（role === 'user'）", /role !== 'user'/.test(adapterSrc))
+  check('原文走 normalizeNewlines + contentToText', /normalizeNewlines\(contentToText\(m\.content\)\)/.test(adapterSrc))
+  /**
+   * ⚠️ 回归底线：必须**倒序扫描**并剥掉 `<system-reminder>`，
+   * 剥空则继续往前找上一条 user 消息（DSH 的注入排在用户原话之后）。
+   */
+  check('剥掉 system-reminder 后再判定', /stripSystemReminders\(/.test(adapterSrc))
+  check('剥空 ⇒ 继续往前找（continue，不 break）', /if \(candidate !== ''\)/.test(adapterSrc))
+  check('倒序扫描（i 从末尾递减）', /for \(let i = messages\.length - 1; i >= 0; i -= 1\)/.test(adapterSrc))
   check('返回体 text 就是 raw（不加前后缀）', /text: raw,/.test(adapterSrc))
   const iBranch = adapterSrc.indexOf('if (options.userOnly === true) {')
   const iParts = adapterSrc.indexOf('const parts: string[] = []')
@@ -110,10 +117,16 @@ console.log('[4] 调用点：开关真的传下去了')
 console.log('[5] 设置页 + 面板条')
 {
   check("设置页有 key: 'userOnly' 开关", /key: 'userOnly'/.test(clientSrc))
-  check('开关是布尔渲染', /key: 'userOnly',\n\s+label: '只发我的原话',\n\s+bool: true/.test(clientSrc))
+  check(
+    '开关是布尔渲染',
+    /key: 'userOnly',\s*\n\s*label: '只发我的原话',\s*\n\s*bool: true/.test(clientSrc),
+  )
   check('面板条有「新对话」按钮', /'新对话',/.test(clientSrc))
   check('新对话 = 导航回 homeUrl', /element_loadURL\(el, provider\.homeUrl\)/.test(clientSrc))
-  check('新对话同时清整段快照基线', /baselinePageRef\.current = ''\n\s+baselinePageOkRef\.current = false/.test(clientSrc))
+  check(
+    '新对话同时清整段快照基线',
+    /baselinePageRef\.current = ''\s*\n\s*baselinePageOkRef\.current = false/.test(clientSrc),
+  )
   check('产物里也有这个按钮（构建没漏）', bundle.indexOf('新对话') !== -1)
 }
 

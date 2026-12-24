@@ -356,11 +356,12 @@ console.log('\n[3c] ⭐⭐ 设置页登录卡片已移除（v0.3.8，判据不�
   check('⭐ 连接状态卡片仍在', /连接状态/.test(client), true)
   check('⭐ 客户端按 lastSeen 过滤在线数', /lastSeen/.test(client), true)
 
-  /** 归档区仍在，`ldw-linkbtn` 只服务归档的「刷新 / 打开文件」两个链接按钮。 */
-  check('⭐ 归档区有刷新与打开文件', /ldw-linkbtn/.test(client) && /归档文件/.test(client), true)
-
-  /** 归档空态说明仍在。 */
-  check('⭐ 归档空态有说明', /只记录\*\*经 DSH 发出\*\*/.test(client), true)
+  /**
+   * v0.3.12 起归档功能**全量下线**：设置页不再有归档区、归档开关、归档目录。
+   * 这里反向断言 —— 别让归档入口/文案漏回来。
+   */
+  check('⭐ 归档区已移除', /归档文件/.test(client) && /归档目录/.test(client), false)
+  check('⭐ 归档开关已移除', /archiveEnabled/.test(client) && /archiveDir/.test(client), false)
 }
 
 console.log('\n[4] 设置页样式齐全（否则渲染出来是裸文本）')

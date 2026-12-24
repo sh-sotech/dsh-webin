@@ -321,8 +321,8 @@ console.log('\n[10b] ⭐ 设置页登录卡片已移除（v0.3.8，判据不实�
   /** 设置入口改走浮窗工具条「⚙ 设置」。 */
   check('⭐ 工具条有「⚙ 设置」入口', /webin-gear/.test(source), true)
   check('⭐ 设置面板覆盖视口渲染 LdwSettings', /webin-settings-overlay/.test(source) && /createElement\(LdwSettings\)/.test(source), true)
-  /** 归档空态说明（只归档经 DSH 发出的轮次）。 */
-  check('⭐ 归档空态有说明', /只记录\*\*经 DSH 发出\*\*/.test(source), true)
+  /** v0.3.12 起归档功能全量下线 —— 归档空态说明也随之移除。 */
+  check('⭐ 归档空态说明已随归档功能移除', /只记录\*\*经 DSH 发出\*\*/.test(source), false)
 }
 
 console.log('\n[11] client 与 host 用同一套登录判断（不能各写一份）')

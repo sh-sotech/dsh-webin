@@ -61,7 +61,50 @@ export function contentToText(content: unknown): string {
   return parts.join('\n')
 }
 
-/** 把 `arguments`（JSON 字符串）转成人类可读的参数文本。 */
+/**
+ * 剥掉 DSH 注入的 `<system-reminder>…</system-reminder>` 块，只留用户自己的文字。
+ *
+ * ## 为什么需要
+ *
+ * DSH 会把 `AGENTS.md`、每轮时间戳/时区等元数据以 **user 消息**的形式注入，
+ * 且内容包裹在 `<system-reminder>` 里。实测这类注入**排在用户原话之后**，
+ * 于是「取最后一条 user 消息」拿到的是 reminder 而不是用户的话 ——
+ * 网页端收到一坨 harness 元数据，用户真正的问题被整个丢掉。
+ *
+ * ## 保守规则
+ *
+ *   - 只认 DSH 自己的 `<system-reminder>` 标签；
+ *   - 必须**成对闭合**才剥，未闭合的**原样保留**（宁可少剥，也不要误伤用户正文）；
+ *   - 支持多个块、块内跨多行；
+ *   - 剥完再 `trim()`。
+ */
+export function stripSystemReminders(text: string): string {
+  if (!text.includes('<system-reminder>')) return text.trim()
+  const open = '<system-reminder>'
+  const close = '</system-reminder>'
+  const out: string[] = []
+  let rest = text
+  for (;;) {
+    const start = rest.indexOf(open)
+    if (start < 0) {
+      out.push(rest)
+      break
+    }
+    const end = rest.indexOf(close, start + open.length)
+    if (end < 0) {
+      // 未闭合：保守起见整段原样保留。
+      out.push(rest)
+      break
+    }
+    out.push(rest.slice(0, start))
+    rest = rest.slice(end + close.length)
+  }
+  return out.join('').trim()
+}
+
+/**
+ * 把 `arguments`（JSON 字符串）转成人类可读的参数文本。
+ */
 function formatArguments(raw: string): string {
   try {
     const obj = JSON.parse(raw) as unknown

@@ -1,3 +1,25 @@
+## v0.3.12（2026-12-24）
+
+### 归档功能全量移除（用户指令）
+- 用户反馈归档「不写文件 / 看不清」，决定整块下线，不再保留任何归档入口。
+- 落盘模块整体删除：`src/host/archive.ts`（`archiveTurn` / `resolveArchiveDir` / `DEFAULT_ARCHIVE_DIRNAME` / `openArchiveFolder` / `writeOverview` / `ensureOverview` / `scheduleOverview`）。
+- host 侧删除三个归档端点：`GET /dsh-webin/api/archive`、`GET /dsh-webin/api/archive/file`、`POST /dsh-webin/api/archive/open`；`AdapterDeps.archive` 依赖钩子一并移除（adapter 不再触碰归档）。
+- client 侧删除：设置页「归档文件」浏览区与「打开归档文件夹」按钮、浮窗工具条「归档」按钮、`arch` 状态与 `loadArchive` / `openArchiveFile`。
+- shared 侧删除 `buildArchiveFileAddress`；配置项 `archiveEnabled` / `archiveDir` 及其 `TEXT_LIMITS` 条目移除（`describeConfig` 摘要里的「归档 开/关」也一并去掉）。
+- 依赖清理：移除 `@deepseek-ai/dsh-client-ui-sidebar-right` 的 inject 与 peerDependency（它只服务于浮窗「归档」按钮打开 DSH 文件页），客户端 inject 恢复为 `['slots']`。
+- 验证脚本：`scripts/verify-archive.mjs` 删除；`verify-float` / `verify-settings` / `verify-login-gate` / `verify-scripts-parse` 的归档断言改为「反向断言不再出现」。
+- ⚠️ 磁盘上已有的归档目录（用户配置的路径）**保留不动**，只是插件不再写、不再读。
+
+### 修复：用户原话被 DSH 注入的 `<system-reminder>` 吞掉
+- 现象：DeepSeek 平台上网页端只收到一坨 harness 元数据，用户真正的问题没发出去。
+- 根因：DSH 把 `AGENTS.md` / 每轮时间戳等以 **user 消息**注入，内容包裹在 `<system-reminder>` 里，且排在**用户原话之后**；插件的 userOnly 短路取「最后一条 user 消息」，于是拿到的是 reminder。
+- 修复（`src/host/serialize.ts` 新增 `stripSystemReminders`）：成对闭合才剥离，未闭合原样保留（不误伤用户正文）；`src/host/adapter.ts` 的 userOnly 分支改为**倒序扫描** user 消息，剥完为空则继续往前找，全部扫完仍为空则照旧走全量路径（保留「宁可多带也不能发空」的行为）。
+- 回归：新增 `scripts/verify-useronly-reminder.mjs`（13 项：单块/多块/跨行/仅提醒/未闭合不误伤/纯原话等），并接入 `npm run check`；`scripts/verify-useronly.mjs` 补上「剥空 ⇒ 继续往前找」的结构断言。
+
+### 新增：浮窗字号三档
+- 工具条新增循环字号按钮：小 / 中 / 大；中档严格保持现状的工具条与网页外观（缩放系数 1）。
+- 档位保存到 `dsh-webin.float.font-size`（localStorage）；平台/页面重载后由 guest `dom-ready` 重新注入，避免切平台或导航丢档位。
+
 ## v0.3.11（2026-12-24）
 
 ### 浮窗拖动收紧 + 移动按钮明显化
@@ -1425,3 +1447,12 @@ cookie；而 DeepSeek 登录态主要靠 **httpOnly cookie**，页面 JS 看不�
 流式输出若中途停顿超过 3 秒再继续，会被判定为「已结束」而交付半截内容。
 要根治需要「流是否真的结束」的信号，而 DSH 的 webview 门禁（删掉 `preload`）
 让 hook 拿不到它。当前行为已被测试钉住，不是未知行为。
+## v0.3.13（2026-12-24）
+
+### 回归修复
+- **Cordis 注入**：`inject` 补上 `sidebarRight`，并保留热重载快照；服务缺失时归档按钮显示能力不可用，不再让浮窗或设置页因读取不存在的 ctx 服务而崩溃。
+- **归档反馈**：host `/archive` 初始化失败返回 500 与原因，client 不再假报成功；只有 `openResource` 可用且拿到 sessionId 时才提示「已打开归档总览」，否则提示已打开文件页但无法定位文件。
+- **总览幂等/串行**：GET 首击缺失时补建目录和 `_总览.md`，已存在时不重复重写；写入临时文件改为随机后缀；同一目录的总览重写串行排队，消除并发 rename 冲突。
+- **字号一致性**：中档调用 guest `removeProperty('zoom')` 零副作用；标题名、登录徽标、未登录提示与工具条同步缩放；设置浮层关闭按钮固定原尺寸，不受浮窗字号档位影响。
+- **归档地址**：增加普通 UNC、`\\?\UNC`、盘符扩展与 `\\?\Volume{...}` 等地址往返处理；普通盘符、中文、空格和 POSIX 路径保持原有编码规则。
+- **依赖确认**：peer 依赖提升为运行时 DSH 版本下界 `>=0.3.0-rc.5`；`npm ls` 与目录检查确认 peer 包未被实际安装进项目 node_modules，lock 中的包仅为元数据且已与运行时版本对齐。

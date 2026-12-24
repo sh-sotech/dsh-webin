@@ -39,7 +39,6 @@ import { homedir } from 'node:os'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import { createAdapter, JobQueue, routeFor, ROUTE_PREFIX } from './adapter'
 import type { CursorStore, SessionCursor } from './adapter'
-import { archiveTurn, resolveArchiveDir, DEFAULT_ARCHIVE_DIRNAME, openArchiveFolder, type TurnRecord } from './archive'
 import {
   normalizeNote,
   parseSessionFile,
@@ -77,9 +76,6 @@ export const name = 'dsh-webin'
 
 /** 硬依赖 webServer（路由）与 llm（注册 provider）。 */
 export const inject = ['webServer', 'llm']
-
-/** 归档的纯函数入口 —— 单独导出给离线回归脚本直接调用（不经过开关）。 */
-export { archiveTurn, resolveArchiveDir, DEFAULT_ARCHIVE_DIRNAME }
 
 /** 浮窗的纯函数入口（模式状态机 / 矩形几何 / 会话列表解析）—— 同样给离线回归脚本用。 */
 export {
@@ -759,15 +755,6 @@ export async function apply(ctx: {
      * 的修复方向完全不同——前者切标签就好，后者只能换 Desktop 版。
      */
     hostCapability: () => hostCapability(),
-    /**
-     * ⭐ 对话归档（默认关）。**每轮读一次配置** —— 设置页打开开关立刻生效，不用重启。
-     * 关着时直接返回：不建目录、不写文件、没有任何副作用。
-     */
-    archive: (turn: TurnRecord) => {
-      const cfg = readConfig().config
-      if (cfg.archiveEnabled !== true) return undefined
-      return archiveTurn(resolveArchiveDir(cfg.archiveDir), turn)
-    },
     cursorStore: {
       load: (platform) => {
         const path = sessionsPath(platform)
@@ -1603,9 +1590,6 @@ export async function apply(ctx: {
         /** 开关可能变了（exposeModelsInPicker）⇒ 强制重注册，让选择器立刻刷新。 */
         syncProviders(true)
         log.info?.(`配置已更新：${describeConfig(checked.config)}`)
-        if (checked.config.archiveEnabled === true) {
-          log.info?.(`对话归档已开启：目录 ${resolveArchiveDir(checked.config.archiveDir)}`)
-        }
         sendJson(res, 200, {
           ok: true,
           config: checked.config,
@@ -1678,72 +1662,6 @@ export async function apply(ctx: {
         return
       }
 
-      // ---- 归档浏览：设置页「归档」组用 ----
-      // GET /archive —— 列出归档目录里的文件（name/size/mtime，mtime 倒序）；目录不存在返回空列表。
-      if (method === 'GET' && pathname === `${API_PREFIX}/archive`) {
-        const cfg = readConfig().config
-        const dir = resolveArchiveDir(cfg.archiveDir)
-        let items: { name: string; size: number; mtime: number }[] = []
-        try {
-          const entries = await readdir(dir, { withFileTypes: true })
-          const files = entries.filter((e) => e.isFile())
-          items = await Promise.all(
-            files.map(async (e) => {
-              try {
-                const st = statSync(join(dir, e.name))
-                return { name: e.name, size: st.size, mtime: st.mtimeMs }
-              } catch {
-                return { name: e.name, size: 0, mtime: 0 }
-              }
-            }),
-          )
-          items.sort((a, b) => b.mtime - a.mtime)
-        } catch {
-          items = []
-        }
-        sendJson(res, 200, { ok: true, dir, items })
-        return
-      }
-
-      // GET /archive/file?name=<file> —— 读单个归档文件内容（限 200KB，超出截断并标记）。
-      if (method === 'GET' && pathname === `${API_PREFIX}/archive/file`) {
-        const cfg = readConfig().config
-        const dir = resolveArchiveDir(cfg.archiveDir)
-        const name = url.searchParams.get('name') ?? ''
-        // 只允许纯文件名，防目录穿越。
-        if (name === '' || name.includes('/') || name.includes('\\') || name.includes('..')) {
-          sendJson(res, 400, { ok: false, reason: 'invalid-name' })
-          return
-        }
-        const LIMIT = 200 * 1024
-        try {
-          const st = statSync(join(dir, name))
-          if (!st.isFile()) {
-            sendJson(res, 404, { ok: false, reason: 'not-file' })
-            return
-          }
-          const buf = await readFile(join(dir, name))
-          const truncated = buf.length > LIMIT
-          const text = buf.subarray(0, LIMIT).toString('utf8')
-          sendJson(res, 200, { ok: true, name, size: st.size, mtime: st.mtimeMs, truncated, text })
-        } catch {
-          sendJson(res, 500, { ok: false, reason: 'read-failed' })
-        }
-        return
-      }
-
-      // POST /archive/open —— 用系统文件管理器打开归档文件夹。
-      if (method === 'POST' && pathname === `${API_PREFIX}/archive/open`) {
-        const cfg = readConfig().config
-        const dir = resolveArchiveDir(cfg.archiveDir)
-        try {
-          await openArchiveFolder(dir)
-          sendJson(res, 200, { ok: true, dir })
-        } catch (error) {
-          sendJson(res, 500, { ok: false, reason: (error as Error)?.message ?? String(error) })
-        }
-        return
-      }
 
       // GET /status —— 自检
       if (method === 'GET' && pathname === `${API_PREFIX}/status`) {
@@ -2038,9 +1956,5 @@ export async function apply(ctx: {
     })
   }, 'dsh-webin: reload check injection')
 
-  const bootConfig = readConfig().config
-  if (bootConfig.archiveEnabled === true) {
-    log.info?.(`对话归档已开启：目录 ${resolveArchiveDir(bootConfig.archiveDir)}`)
-  }
   log.info?.(`host ready; api=${API_PREFIX} state=${stateRoot()}`)
 }

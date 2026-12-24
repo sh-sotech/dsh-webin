@@ -47,8 +47,12 @@ import { currentVersion, formatBuiltAt } from '../shared/version'
 import {
   MODE_STORAGE_KEY,
   RECT_STORAGE_KEY,
+  FONT_SIZE_STORAGE_KEY,
   clampFloatRect,
   defaultFloatRect,
+  floatFontScale,
+  nextFloatFontSize,
+  parseFloatFontSize,
   hostBoxFor,
   moveFloatRect,
   nextCycleMode,
@@ -58,6 +62,7 @@ import {
   shouldStartDrag,
   type DragTargetLike,
   type FloatRect,
+  type FloatFontSize,
   type Viewport,
   type WindowMode,
 } from '../shared/float-window'
@@ -456,6 +461,7 @@ const CSS = `
    ══════════════════════════════════════════════════════════════════════ */
 .webin-host{position:fixed;display:flex;flex-direction:column;box-sizing:border-box;
   color:var(--dsw-alias-label-primary);background:var(--dsw-alias-bg-base);
+  --webin-font-scale:1;
   border-radius:10px;overflow:hidden;
   box-shadow:0 1px 2px color-mix(in srgb,#000 12%,transparent)}
 .webin-placeholder{width:100%;height:100%;min-height:0;flex:auto}
@@ -511,6 +517,13 @@ const CSS = `
   outline-offset:1px}
 .webin-act:disabled{color:var(--dsw-alias-label-quaternary);cursor:default;background:transparent}
 .webin-act-primary{color:var(--dsw-alias-label-primary);font-weight:540}
+.webin-host .webin-act{font-size:calc(12px * var(--webin-font-scale));}
+.webin-host .webin-status{font-size:calc(11px * var(--webin-font-scale));}
+.webin-host .webin-select{font-size:calc(12px * var(--webin-font-scale));}
+.webin-host .webin-title-name{font-size:calc(12px * var(--webin-font-scale));}
+.webin-host .webin-badge-on,.webin-host .webin-badge-off{font-size:calc(11px * var(--webin-font-scale));}
+.webin-host .webin-tip{font-size:calc(12px * var(--webin-font-scale));}
+.webin-settings-overlay .webin-act{font-size:12px}
 .webin-move{border:1px solid var(--dsw-alias-border-l2);background:var(--dsw-alias-bg-layer-2);
   padding:0 10px;font-weight:540;color:var(--dsw-alias-label-primary)}
 
@@ -1223,6 +1236,11 @@ function stripEcho(delta: string, sent: string): string {
   return d.trim()
 }
 
+function buildGuestFontScript(scale: number): string {
+  if (scale === 1) return `(function(){try{var d=document.documentElement;if(!d)return 'skip';d.style.removeProperty('zoom');return 'ok';}catch(e){return 'error';}})()`
+  return `(function(){try{var d=document.documentElement;if(!d)return 'skip';d.style.zoom=${JSON.stringify(String(scale))};return 'ok';}catch(e){return 'error';}})()`
+}
+
 export function LdwHost(): unknown {
   const hostRef = useRef<HTMLDivElement | null>(null)
   /** webview 的挂载点（React 不向它渲染子节点）。 */
@@ -1267,6 +1285,16 @@ export function LdwHost(): unknown {
    * 两种模式下 webview 的挂载节点不动。
    */
   const [mode, setMode] = useState<WindowMode>(() => readFloatMode())
+  const [fontSize, setFontSize] = useState<FloatFontSize>(() => readFloatFontSize())
+  const fontSizeRef = useRef<FloatFontSize>(fontSize)
+  fontSizeRef.current = fontSize
+  useEffect(() => {
+    writeFloatFontSize(fontSize)
+    const el = hostRef.current?.querySelector('webview') as GuestElement | null
+    if (el !== null) {
+      void execJs<string>(el, buildGuestFontScript(floatFontScale(fontSize)), 10_000).catch(() => undefined)
+    }
+  }, [fontSize])
   /**
    * ⚙ 设置面板开关 —— 工具条「设置」按钮打开的覆盖视口面板
    * （DSH 没有「打开设置页」的 API，插件自包含：复用 settings.section
@@ -1662,6 +1690,8 @@ export function LdwHost(): unknown {
 
         element.addEventListener('dom-ready', () => {
           if (disposed) return
+          // 平台重载 / guest 导航后重新注入字号，避免浏览器重载丢档位。
+          void execJs<string>(element, buildGuestFontScript(floatFontScale(fontSizeRef.current)), 10_000).catch(() => undefined)
           void execJs<string>(element, 'location.href', 8_000).then((raw) => {
             if (raw === EXEC_TIMEOUT) return
             try {
@@ -4344,6 +4374,7 @@ const EARLY_GIVE_UP_MS = 120_000
     width: `${box.width}px`,
     height: `${box.height}px`,
     visibility: box.visible ? 'visible' : 'hidden',
+    '--webin-font-scale': String(floatFontScale(fontSize)),
   }
   /** 浮窗专属的标题栏 / 缩放角只在浮窗模式显示；DOM 节点始终存在。 */
   const floatShown = mode === 'float'
@@ -4500,6 +4531,16 @@ const EARLY_GIVE_UP_MS = 120_000
             },
           },
           '刷新',
+        ),
+        createElement(
+          'button',
+          {
+            className: 'webin-act',
+            key: 'fontsize',
+            title: `浮窗字号：${fontSize === 'small' ? '小' : fontSize === 'large' ? '大' : '中'}（点击循环切换）`,
+            onClick: () => setFontSize((prev) => nextFloatFontSize(prev)),
+          },
+          fontSize === 'small' ? '字号·小' : fontSize === 'large' ? '字号·大' : '字号·中',
         ),
         createElement('span', { className: 'webin-sep', key: 'sep2' }),
         /**
@@ -4726,6 +4767,23 @@ function writePlatformId(id: string): void {
   }
 }
 
+/** 浮窗字号（三档）：中档严格等于现状，不缩放任何宿主样式。 */
+function readFloatFontSize(): FloatFontSize {
+  try {
+    return parseFloatFontSize(window.localStorage.getItem(FONT_SIZE_STORAGE_KEY))
+  } catch {
+    return 'medium'
+  }
+}
+
+function writeFloatFontSize(size: FloatFontSize): void {
+  try {
+    window.localStorage.setItem(FONT_SIZE_STORAGE_KEY, size)
+  } catch {
+    /* 隐私模式：只影响本次会话 */
+  }
+}
+
 /** 设置页「去登录 / 打开」要用的面板动作桥：切平台并打开浮窗。 */
 interface PanelBridge {
   open(platformId?: string): string
@@ -4784,8 +4842,10 @@ interface FieldSpec {
   hint?: string
   /** 布尔字段渲染成开关。 */
   bool?: boolean
-  /** 文本字段渲染成单行输入框（归档目录）。 */
+  /** 文本字段渲染成单行输入框。 */
   text?: boolean
+  /** 文本字段的占位提示。 */
+  placeholder?: string
   /** 数值字段的显示换算（存 ms，显示秒）。 */
   scale?: number
 }
@@ -4793,11 +4853,10 @@ interface FieldSpec {
 /**
  * 配置分组。
  *
- * 分组不是装饰 —— 用户面对一堆数字会懵。按**意图**分成四组：
+ * 分组不是装饰 —— 用户面对一堆数字会懵。按**意图**分成三组：
  *   - 防封号：担心账号安全时来这调
  *   - 行为：遇到超时/截断时来这调
  *   - 诊断：出问题时来这看
- *   - 归档：想把对话存成文档时来这开（默认关）
  */
 const FIELD_GROUPS: { title: string; note: string; fields: FieldSpec[] }[] = [
   {
@@ -4870,24 +4929,6 @@ const FIELD_GROUPS: { title: string; note: string; fields: FieldSpec[] }[] = [
     note: '出问题时打开，看浏览器控制台。',
     fields: [{ key: 'verboseLog', label: '详细日志', bool: true }],
   },
-  {
-    title: '归档',
-    note: '把经 DSH 发出的每一轮对话（提示 + 回复）存成 Markdown 文件。默认关。',
-    fields: [
-      {
-        key: 'archiveEnabled',
-        label: '归档对话轮次',
-        bool: true,
-        hint: '关着时不写任何文件。打开后，每一轮成功的对话会追加到归档目录里的 Markdown 文件。',
-      },
-      {
-        key: 'archiveDir',
-        label: '归档目录',
-        text: true,
-        hint: '留空 = ~/Documents/dsh-webin-archive。可用 ~ 开头；目录不存在会自动创建。',
-      },
-    ],
-  },
 ]
 
 /** 设置页面板。 */
@@ -4906,16 +4947,6 @@ export function LdwSettings(): unknown {
   const [checkNote, setCheckNote] = useState('')
   /** 连接状态卡片：host /status 摘要。 */
   const [conn, setConn] = useState<{ ok: boolean; lines: string[] } | null>(null)
-  /** 归档浏览：文件列表 + 当前打开的文件内容。 */
-  const [arch, setArch] = useState<{
-    dir: string
-    items: { name: string; size: number; mtime: number }[]
-    loading: boolean
-    open: string
-    content: string
-    truncated: boolean
-    note: string
-  } | null>(null)
 
   /**
    * 拉版本信息。
@@ -5054,69 +5085,6 @@ export function LdwSettings(): unknown {
     return () => window.clearInterval(t)
   }, [loadConn])
 
-  /** 归档列表：进设置页拉一次 + 手动刷新。 */
-  const loadArchive = useMemo(
-    () => async (openName?: string) => {
-      setArch((prev) => ({
-        dir: prev?.dir ?? '',
-        items: prev?.items ?? [],
-        loading: true,
-        open: openName ?? prev?.open ?? '',
-        content: prev?.content ?? '',
-        truncated: false,
-        note: prev?.note ?? '',
-      }))
-      try {
-        const res = await fetchJson(`${LDW_API}/archive`, undefined, 8000)
-        if (res === undefined) {
-          setArch((prev) => prev && { ...prev, loading: false, note: '读取归档列表失败（host 无响应）' })
-          return
-        }
-        const d = (await res.json()) as { dir?: string; items?: { name: string; size: number; mtime: number }[] }
-        setArch((prev) => ({
-          dir: String(d.dir ?? ''),
-          items: Array.isArray(d.items) ? d.items : [],
-          loading: false,
-          open: prev?.open ?? '',
-          content: prev?.content ?? '',
-          truncated: prev?.truncated ?? false,
-          note: '',
-        }))
-      } catch {
-        setArch((prev) => prev && { ...prev, loading: false, note: '读取归档列表失败' })
-      }
-    },
-    [],
-  )
-  /** 打开某个归档文件看内容。 */
-  const openArchiveFile = useMemo(
-    () => async (name: string) => {
-      setArch((prev) => prev && { ...prev, open: name, content: '', truncated: false, note: '读取中…' })
-      try {
-        const res = await fetchJson(`${LDW_API}/archive/file?name=${encodeURIComponent(name)}`, undefined, 10000)
-        if (res === undefined) {
-          setArch((prev) => prev && { ...prev, note: '读取文件失败（host 无响应）' })
-          return
-        }
-        const d = (await res.json()) as { ok?: boolean; text?: string; truncated?: boolean; reason?: string }
-        setArch((prev) =>
-          prev && {
-            ...prev,
-            open: name,
-            content: typeof d.text === 'string' ? d.text : '',
-            truncated: d.truncated === true,
-            note: d.ok === true ? '' : `读取失败：${String(d.reason ?? '未知')}`,
-          },
-        )
-      } catch {
-        setArch((prev) => prev && { ...prev, note: '读取文件失败' })
-      }
-    },
-    [],
-  )
-  useEffect(() => {
-    void loadArchive()
-  }, [loadArchive])
 
   /** 拉配置（进设置页时一次 + 保存后一次）。 */
   const loadConfig = useMemo(
@@ -5377,7 +5345,7 @@ export function LdwSettings(): unknown {
       )
     }
 
-    /** 文本字段：单行输入框（归档目录）。host 会 trim 并校验，这里只负责收集。 */
+    /** 文本字段：单行输入框。host 会 trim 并校验，这里只负责收集。 */
     if (spec.text === true) {
       return createElement(
         'div',
@@ -5390,7 +5358,7 @@ export function LdwSettings(): unknown {
             type: 'text',
             className: 'ldw-text',
             value: typeof value === 'string' ? value : '',
-            placeholder: '~/Documents/dsh-webin-archive',
+            placeholder: spec.placeholder ?? '',
             onChange: (e: { target: { value: string } }) => setField(spec.key, e.target.value),
           }),
         ),
@@ -5741,118 +5709,6 @@ export function LdwSettings(): unknown {
       ),
     ),
 
-    /* ── 归档浏览 ─────────────────────────────────────────────────── */
-    createElement(
-      'section',
-      { className: 'ldw-sec' },
-      createElement(
-        'div',
-        { className: 'ldw-sechead' },
-        createElement('span', { className: 'ldw-sec-title' }, '归档文件'),
-        createElement(
-          'span',
-          { className: 'ldw-sec-hint' },
-          arch !== null && arch.dir !== '' ? arch.dir : '归档 Markdown 在前，jsonl 为结构化副本',
-        ),
-        createElement(
-          'button',
-          {
-            type: 'button',
-            className: 'ldw-linkbtn',
-            onClick: () => void loadArchive(),
-          },
-          '刷新',
-        ),
-        createElement(
-          'button',
-          {
-            type: 'button',
-            className: 'ldw-linkbtn',
-            onClick: async () => {
-              try {
-                const res = await fetchJson(`${LDW_API}/archive/open`, undefined, 5000)
-                if (res === undefined) setNote('打开归档文件夹失败（host 无响应）')
-                else {
-                  const d = (await res.json()) as { ok?: boolean; reason?: string }
-                  if (d.ok !== true) setNote(`打开失败：${d.reason ?? '未知'}`)
-                }
-              } catch {
-                setNote('打开归档文件夹失败')
-              }
-            },
-          },
-          '打开归档文件夹',
-        ),
-      ),
-      createElement(
-        'div',
-        { className: 'ldw-panel' },
-        arch === null || arch.loading
-          ? createElement('p', { className: 'ldw-note' }, '正在读取归档列表…')
-          : arch.items.length === 0
-            ? createElement(
-                'div',
-                { className: 'ldw-note' },
-                '暂无归档文件。',
-                createElement(
-                  'p',
-                  { className: 'ldw-note' },
-                  '归档只记录**经 DSH 发出**的轮次（在浮窗里由插件派发给网页的对话）；在网页里直接打字发送的消息不归档。归档开关未开启、或还没有成功轮次时目录也是空的。',
-                ),
-              )
-            : createElement(
-                'div',
-                { style: { display: 'flex', flexDirection: 'column', gap: 4 } },
-                ...[...arch.items]
-                  .sort((a, b) => {
-                    const aExt = a.name.endsWith('.md') ? 0 : a.name.endsWith('.jsonl') ? 1 : 2
-                    const bExt = b.name.endsWith('.md') ? 0 : b.name.endsWith('.jsonl') ? 1 : 2
-                    return aExt - bExt
-                  })
-                  .map((it) => {
-                    const isJsonl = it.name.endsWith('.jsonl')
-                    const isIndex = it.name.endsWith('_index.json')
-                    const label = it.name + (isJsonl ? '（结构化副本，机器读）' : isIndex ? '（索引，自动生成）' : '')
-                    return createElement(
-                      'div',
-                      { key: it.name, className: 'ldw-loginrow' },
-                      createElement(
-                        'button',
-                        {
-                          type: 'button',
-                          className: 'ldw-linkbtn',
-                          onClick: () => void openArchiveFile(it.name),
-                        },
-                        label,
-                      ),
-                      createElement(
-                        'span',
-                        { className: 'ldw-note' },
-                        `${Math.max(1, Math.round(it.size / 1024))} KB · ${new Date(it.mtime).toLocaleString()}`,
-                      ),
-                    )
-                  }),
-              ),
-        arch !== null && arch.note !== ''
-          ? createElement('p', { className: 'ldw-note' }, arch.note)
-          : null,
-        arch !== null && arch.open !== ''
-          ? createElement(
-              'div',
-              { style: { marginTop: 8 } },
-              createElement(
-                'div',
-                { className: 'ldw-note' },
-                `${arch.open}${arch.truncated ? '（内容过大，已截断显示前 200KB）' : ''}`,
-              ),
-              createElement('pre', {
-                className: 'ldw-textarea',
-                style: { whiteSpace: 'pre-wrap', maxHeight: 320, overflow: 'auto', marginTop: 6 },
-              }, arch.content === '' ? '（空）' : arch.content),
-            )
-          : null,
-      ),
-    ),
 
     /* ── 操作反馈 ─────────────────────────────────────────────────── */
     note !== ''
