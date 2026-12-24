@@ -855,6 +855,42 @@ export async function apply(ctx: {
       const pathname = url.pathname
       const method = (req.method ?? 'GET').toUpperCase()
 
+      // POST /diagnostic —— 仅本机脱敏诊断，不写 cookie/token/localStorage 值。
+      if (method === 'POST' && pathname === `${API_PREFIX}/diagnostic`) {
+        const body = await readBody(req)
+        let payload: Record<string, unknown>
+        try {
+          payload = JSON.parse(body) as Record<string, unknown>
+        } catch {
+          sendJson(res, 400, { ok: false, reason: 'invalid-json' })
+          return
+        }
+        const at = typeof payload.at === 'number' ? payload.at : Date.now()
+        const platform = typeof payload.platform === 'string' ? payload.platform : DEFAULT_PROVIDER_ID
+        const action = typeof payload.action === 'string' ? payload.action : 'unknown'
+        const allowedActions = new Set([
+          'navigation', 'dom-ready', 'probe', 'restore', 'snapshot',
+          'open-request', 'open-request-rejected', 'web-sessions',
+        ])
+        if (!allowedActions.has(action)) {
+          sendJson(res, 400, { ok: false, reason: 'unknown-action' })
+          return
+        }
+        const file = join(stateRoot(), 'diag.jsonl')
+        await mkdir(dirname(file), { recursive: true })
+        const sanitized: Record<string, unknown> = { at, platform, action }
+        for (const key of [
+          'stage', 'loggedIn', 'platformKey', 'cookieHits', 'storageHits',
+          'onAuthRoute', 'hasLoginForm', 'url', 'reason', 'host', 'protocol',
+          'origin', 'pathname', 'count', 'error', 'result',
+        ]) {
+          if (payload[key] !== undefined) sanitized[key] = payload[key]
+        }
+        await writeFile(file, JSON.stringify(sanitized) + '\n', { encoding: 'utf8', flag: 'a' })
+        sendJson(res, 200, { ok: true })
+        return
+      }
+
       // ---- 任务队列：client 领活 / 交结果 ----
 
       /**

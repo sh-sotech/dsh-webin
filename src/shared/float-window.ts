@@ -120,6 +120,22 @@ export function nextMode(mode: WindowMode, action: ModeAction): WindowMode {
   }
 }
 
+/**
+ * 浮动按钮专用的三态循环：最小化 → 浮窗 → 标签页 → 最小化。
+ * 标题栏的单独按钮继续使用 open-float / back-to-tab / minimize，不受此函数影响。
+ */
+export function nextCycleMode(mode: WindowMode): WindowMode {
+  switch (parseMode(mode)) {
+    case 'minimized':
+      return 'float'
+    case 'float':
+      return 'tab'
+    case 'tab':
+    default:
+      return 'minimized'
+  }
+}
+
 /** 默认矩形：偏右下、占视口约 80% × 82%（封顶 1280 × 860），不小于最小尺寸、不超出视口。 */
 export function defaultFloatRect(viewport: Viewport): FloatRect {
   const vw = Math.max(1, finite(viewport?.width) ? viewport.width : 1280)

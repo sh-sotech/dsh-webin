@@ -73,6 +73,7 @@ try {
 }
 const {
   parseMode,
+  nextCycleMode,
   nextMode,
   defaultFloatRect,
   clampFloatRect,
@@ -159,6 +160,9 @@ check('tab + minimize ⇒ tab（标签模式没有「最小化」）', nextMode(
 check('minimized + restore ⇒ float', nextMode('minimized', 'restore'), 'float')
 check('float + back-to-tab ⇒ tab', nextMode('float', 'back-to-tab'), 'tab')
 check('未知动作 ⇒ 保持原模式', nextMode('minimized', 'no-such-action'), 'minimized')
+check('三态循环：最小化 → 浮窗', nextCycleMode('minimized'), 'float')
+check('三态循环：浮窗 → 标签页', nextCycleMode('float'), 'tab')
+check('三态循环：标签页 → 最小化', nextCycleMode('tab'), 'minimized')
 
 console.log('[2] 浮窗矩形（默认值 / 收边 / 拖动 / 缩放 / 持久化解析）')
 const def = defaultFloatRect(VP)
@@ -354,8 +358,8 @@ check(
 )
 check('「最小化」⇒ setMode(\'minimized\')', /key: 'min',[\s\S]{0,260}?setMode\('minimized'\)/.test(clientSrc), true)
 check(
-  '头像只在最小化时显示，点它回到浮窗',
-  /key: 'avatar',[\s\S]{0,160}?mode === 'minimized' \? 'block' : 'none'[\s\S]{0,200}?onClick: \(\) => setMode\('float'\)/.test(clientSrc),
+  '三态头像在三种模式都显示，并按循环切换',
+  /key: 'avatar',[\s\S]{0,220}?style: \{ display: 'block' \}[\s\S]{0,500}?nextCycleMode\(modeRef\.current\)/.test(clientSrc),
   true,
 )
 check(

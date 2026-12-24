@@ -17,6 +17,7 @@ import {
   buildRestoreScript,
   buildScrapeScript,
   buildSnapshotScript,
+  buildWebSessionScript,
   loadSnapshot,
   saveSnapshot,
   type ProbeHints,
@@ -59,6 +60,7 @@ import {
   moveFloatRect,
   nextDrawerOpen,
   nextMode,
+  nextCycleMode,
   normalizeSessionRows,
   parseDrawerOpen,
   parseMode,
@@ -1197,6 +1199,22 @@ interface GuestElement extends HTMLElement {
   reload(): void
 }
 
+/**
+ * 本机诊断只写脱敏摘要，不记录 cookie、token、localStorage 值或用户正文。
+ * host 侧提供 /diagnostic? 端点；不可用时静默，不影响登录恢复。
+ */
+async function postAuthDiag(platform: string, action: string, data: Record<string, unknown> = {}): Promise<void> {
+  try {
+    await fetchJson('/dsh-webin/api/diagnostic', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ at: Date.now(), platform, action, ...data }),
+    })
+  } catch {
+    /* 诊断降级：绝不能让诊断路径阻断页面恢复。 */
+  }
+}
+
 function desktopBrowser(): DesktopBrowserBridge | undefined {
   const carrier = (globalThis as unknown as { dshDesktop?: { protocolVersion?: number; browser?: unknown } }).dshDesktop
   if (carrier === undefined || carrier === null) return undefined
@@ -1439,6 +1457,13 @@ export function LdwHost(): unknown {
 
   /** 浮窗会话抽屉：当前平台的会话列表。 */
   const [sessions, setSessions] = useState<SessionsState>(EMPTY_SESSIONS)
+  /** 当前平台网页侧自带的会话候选（与 DSH 路由会话分组，不混合）。 */
+  const [webSessions, setWebSessions] = useState<{
+    platform: string
+    rows: Array<{ title: string; url: string; id: string }>
+    loading: boolean
+    error: string
+  }>({ platform: '', rows: [], loading: false, error: '' })
   /** 抽屉里正在编辑 / 保存失败的备注（按会话键）。 */
   const [noteDraft, setNoteDraft] = useState<Record<string, string>>({})
   const [noteError, setNoteError] = useState<Record<string, string>>({})
@@ -1451,6 +1476,48 @@ export function LdwHost(): unknown {
         if (!res.ok) return { platform, rows: [], error: `HTTP ${res.status}`, loading: false }
         const data = (await res.json().catch(() => ({}))) as { sessions?: unknown }
         return { platform, rows: normalizeSessionRows(data.sessions), error: '', loading: false }
+      },
+    [],
+  )
+
+  /** 在当前 webview 读取平台侧会话候选；只传脱敏摘要和链接，标题由页面 DOM 提供。 */
+  const loadWebSessions = useMemo(
+    () =>
+      async (platform: string): Promise<void> => {
+        setWebSessions({ platform, rows: [], loading: true, error: '' })
+        const el = hostRef.current?.querySelector('webview') as GuestElement | null
+        if (el === null) {
+          setWebSessions({ platform, rows: [], loading: false, error: '浏览器尚未就绪' })
+          return
+        }
+        const raw = await execJs<string>(el, buildWebSessionScript(), 12_000)
+        if (raw === EXEC_TIMEOUT) {
+          setWebSessions({ platform, rows: [], loading: false, error: '读取超时（页面可能正在导航）' })
+          return
+        }
+        try {
+          const data = JSON.parse(String(raw)) as {
+            candidates?: unknown
+            count?: unknown
+            url?: unknown
+          }
+          const candidates = Array.isArray(data.candidates) ? data.candidates : []
+          const rows = candidates
+            .filter((row): row is { title: string; url: string; id: string } => {
+              if (row === null || typeof row !== 'object') return false
+              const r = row as { title?: unknown; url?: unknown; id?: unknown }
+              return typeof r.title === 'string' && r.title !== '' &&
+                typeof r.url === 'string' && r.url !== '' && typeof r.id === 'string'
+            })
+            .map((row) => ({ title: row.title, url: row.url, id: row.id }))
+          setWebSessions({ platform, rows, loading: false, error: rows.length === 0 ? '当前网页未找到可识别的会话链接' : '' })
+          void postAuthDiag(platform, 'web-sessions', {
+            count: typeof data.count === 'number' ? data.count : rows.length,
+            url: typeof data.url === 'string' ? new URL(data.url, 'http://127.0.0.1').origin : '',
+          })
+        } catch {
+          setWebSessions({ platform, rows: [], loading: false, error: '页面会话结构解析失败' })
+        }
       },
     [],
   )
@@ -1473,6 +1540,12 @@ export function LdwHost(): unknown {
       window.clearInterval(timer)
     }
   }, [mode, platformId, loadSessions, replyCount])
+
+  /** 抽屉打开时读取一次平台网页自带会话；点标题栏刷新按钮时可再触发。 */
+  useEffect(() => {
+    if (mode !== 'float' || !drawerOpen) return
+    void loadWebSessions(platformId)
+  }, [mode, drawerOpen, platformId, loadWebSessions])
 
   /** 保存备注：空串 = 清除。成功后更新本地列表，失败把原因显示在该条下面。 */
   const saveNote = useMemo(
@@ -1658,7 +1731,40 @@ export function LdwHost(): unknown {
         element.setAttribute('src', LEASE_PREFIX + reservation.lease)
         element.setAttribute('allowpopups', '')
         host.appendChild(element)
+        /**
+         * 第三方登录（微信扫码等）可能由页面发起 window.open。
+         * 只允许当前平台主页域及其子域的 HTTPS/HTTP 地址回到当前 webview。
+         */
+        let platformHostname = ''
+        try {
+          platformHostname = new URL(provider.homeUrl).hostname.toLowerCase()
+        } catch {
+          platformHostname = ''
+        }
+        const unsubscribeOpen = browser.onOpenRequested(reservation.lease, (rawUrl) => {
+          let url: URL
+          try {
+            url = new URL(rawUrl)
+          } catch {
+            void postAuthDiag(provider.id, 'open-request-rejected', { reason: 'invalid-url' })
+            return
+          }
+          if (url.protocol !== 'https:' && url.protocol !== 'http:') {
+            void postAuthDiag(provider.id, 'open-request-rejected', { reason: 'unsafe-protocol', protocol: url.protocol })
+            return
+          }
+          const host = url.hostname.toLowerCase()
+          const allowed = platformHostname !== '' &&
+            (host === platformHostname || host.endsWith('.' + platformHostname))
+          if (!allowed) {
+            void postAuthDiag(provider.id, 'open-request-rejected', { reason: 'outside-platform-domain', host })
+            return
+          }
+          void postAuthDiag(provider.id, 'open-request', { url: url.origin + url.pathname })
+          void element_loadURL(element, url.toString()).catch(() => undefined)
+        })
         cleanupElement = () => {
+          unsubscribeOpen()
           try {
             element.remove()
           } catch {
@@ -4874,12 +4980,49 @@ const EARLY_GIVE_UP_MS = 120_000
                 'button',
                 {
                   className: 'webin-act',
+                  key: 'refresh-web',
+                  title: '刷新当前网页自带的会话列表',
+                  onClick: () => void loadWebSessions(platformId),
+                },
+                '刷新',
+              ),
+              createElement(
+                'button',
+                {
+                  className: 'webin-act',
                   key: 'close',
                   title: '收起会话列表（标题栏的「会话」可以再展开）',
                   onClick: () => setDrawerOpen(false),
                 },
                 '收起',
               ),
+            ),
+            createElement(
+              'div',
+              { className: 'webin-drawer-h', key: 'web-h' },
+              '网页会话',
+            ),
+            ...(webSessions.platform === platformId && webSessions.loading
+              ? [createElement('div', { className: 'webin-empty', key: 'web-loading' }, '读取网页会话…')]
+              : webSessions.platform === platformId && webSessions.error !== ''
+                ? [createElement('div', { className: 'webin-empty', key: 'web-error' }, webSessions.error)]
+                : webSessions.platform === platformId
+                  ? webSessions.rows.map((row) =>
+                      createElement('button', {
+                        className: 'webin-sess webin-web-sess',
+                        key: `web-${row.id}-${row.url}`,
+                        title: row.url,
+                        onClick: () => {
+                          const el = hostRef.current?.querySelector('webview') as GuestElement | null
+                          if (el !== null) void element_loadURL(el, row.url).catch(() => undefined)
+                        },
+                      }, row.title),
+                    )
+                  : [createElement('div', { className: 'webin-empty', key: 'web-unloaded' }, '展开后读取网页自带会话')]),
+            createElement(
+              'div',
+              { className: 'webin-drawer-h', key: 'dsh-h' },
+              'DSH 路由会话',
             ),
             ...(sessionsState === 'loading'
               ? [createElement('div', { className: 'webin-empty', key: 'loading' }, '读取中…')]
@@ -4976,9 +5119,27 @@ const EARLY_GIVE_UP_MS = 120_000
         {
           className: 'webin-avatar',
           key: 'avatar',
-          style: { display: mode === 'minimized' ? 'block' : 'none' },
-          title: `${provider.name} · 网页版对话（点击还原浮窗）`,
-          onClick: () => setMode('float'),
+          style: { display: 'block' },
+          title:
+            mode === 'minimized'
+              ? `${provider.name} · 最小化（点击切到浮窗）`
+              : mode === 'float'
+                ? `${provider.name} · 浮窗（点击切到标签页）`
+                : `${provider.name} · 标签页（点击切到最小化）`,
+          'aria-label':
+            mode === 'minimized'
+              ? '最小化状态，下一步切到浮窗'
+              : mode === 'float'
+                ? '浮窗状态，下一步切到标签页'
+                : '标签页状态，下一步切到最小化',
+          onClick: () => {
+            const next = nextCycleMode(modeRef.current)
+            setMode(next)
+            if (next === 'tab') {
+              const err = openWebinTab()
+              if (err !== '') console.warn('[dsh-webin] 浮窗循环切到标签页失败', err)
+            }
+          },
         },
         provider.name.slice(0, 1),
       ),
