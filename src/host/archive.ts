@@ -33,6 +33,7 @@ import { createHash } from 'node:crypto'
 import { appendFile, mkdir, readFile, readdir, rename, stat, writeFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { isAbsolute, join, resolve } from 'node:path'
+import { spawn } from 'node:child_process'
 
 /** 一轮已完成的对话（adapter 在投递成功后交给归档器的全部信息）。 */
 export interface TurnRecord {
@@ -202,7 +203,9 @@ function renderHeader(turn: TurnRecord): string {
     `created: ${isoOffset(turn.sentAt)}`,
     '---',
     '',
-    `# 网页版对话归档 · ${turn.platform}`,
+    `# 网页版AI对话归档 · ${turn.platform}`,
+    '',
+    '[← 返回总览](_总览.md)',
     '',
     '> 由 dsh-webin 自动归档。只含**经 DSH 发出**的轮次 —— 你在网页版里手动发的消息不在这里。',
     '> 每轮 = 本轮发往网页的提示 + 网页模型的回复（原文，未做提炼）。',
@@ -381,6 +384,58 @@ export function archiveTurn(root: string, turn: TurnRecord): Promise<ArchiveResu
      * 「链路没走到归档」与「走到了但写失败/写到了别的目录」。
      */
     console.log(`[dsh-webin] 归档写入 ${result.file}（job ${turn.jobId}，平台 ${turn.platform}）`)
+    // 每轮落盘后重写总览
+    void writeOverview(root).catch((e) => console.error(`[dsh-webin] 总览写入失败: ${e}`))
     return result
   })
+}
+
+/**
+ * 打开归档文件夹（调用 explorer.exe）。
+ */
+export function openArchiveFolder(root: string): Promise<void> {
+  return new Promise((resolve, reject) => {
+    mkdir(root, { recursive: true })
+      .then(() => {
+        const proc = spawn('explorer.exe', [root], { detached: true, stdio: 'ignore' })
+        proc.on('error', reject)
+        proc.on('exit', () => resolve())
+      })
+      .catch(reject)
+  })
+}
+
+/**
+ * 从第一条用户消息派生标题（≤30 字符）。
+ */
+function deriveTitleFromPrompt(prompt: string): string {
+  const text = prompt.replace(/\s+/g, ' ').trim()
+  if (text.length <= 30) return text || '未命名对话'
+  return text.slice(0, 30) + '…'
+}
+
+/**
+ * 重写总览文件 _总览.md（每次 writeTurn 后调用）。
+ */
+async function writeOverview(root: string): Promise<void> {
+  const index = await readIndex(root)
+  const lines: string[] = []
+  lines.push('# 网页版AI对话归档总览', '')
+  lines.push('> 由 dsh-webin 自动生成。每次归档后重写。', '')
+  lines.push('## 会话列表', '')
+  const entries = Object.entries(index.sessions).sort((a, b) => b[1].lastAt - a[1].lastAt)
+  for (const [key, val] of entries) {
+    const platform = key.split('/')[0]
+    const date = fmtLocal(val.firstAt)
+    const turns = val.turns
+    const relPath = val.file
+    lines.push(`### ${date} · ${platform}（${turns} 轮）`, '')
+    lines.push(`- 文件：[${relPath}](${relPath})`)
+    if (val.chat !== undefined && val.chat !== '') lines.push(`- 网页对话：${val.chat}`)
+    lines.push('')
+  }
+  const overviewPath = join(root, '_总览.md')
+  const tmp = `${overviewPath}.${process.pid}.tmp`
+  await writeFile(tmp, lines.join('\n'), 'utf8')
+  await rename(tmp, overviewPath)
 }

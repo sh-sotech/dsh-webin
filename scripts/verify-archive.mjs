@@ -132,7 +132,7 @@ async function turn(result, opts = {}) {
 const finish = (chunks) => chunks.find((c) => c.type === 'finish')?.reason?.kind
 
 const defaultDir = join(fakeHome, 'Documents', DEFAULT_ARCHIVE_DIRNAME)
-const mdFiles = (dir) => walk(dir).filter((p) => p.endsWith('.md'))
+const mdFiles = (dir) => walk(dir).filter((p) => p.endsWith('.md') && !p.endsWith('_总览.md'))
 
 console.log('[0] 归档目录解析（纯函数）')
 check('默认目录名', DEFAULT_ARCHIVE_DIRNAME, 'dsh-webin-archive')

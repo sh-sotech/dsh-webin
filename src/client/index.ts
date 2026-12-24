@@ -511,6 +511,8 @@ const CSS = `
   outline-offset:1px}
 .webin-act:disabled{color:var(--dsw-alias-label-quaternary);cursor:default;background:transparent}
 .webin-act-primary{color:var(--dsw-alias-label-primary);font-weight:540}
+.webin-move{border:1px solid var(--dsw-alias-border-l2);background:var(--dsw-alias-bg-layer-2);
+  padding:0 10px;font-weight:540;color:var(--dsw-alias-label-primary)}
 
 /* ── 未登录提示条：只在 ready && !loggedIn 时出现 ── */
 .webin-tip{flex:none;padding:6px 12px;box-sizing:border-box;
@@ -4371,23 +4373,17 @@ const EARLY_GIVE_UP_MS = 120_000
       style: hostStyle,
     },
     [
-      /** 标题栏：拖动移动；右侧仅保留「最小化」。 */
+      /** 标题栏：仅显示平台名，不再可拖；拖动只走「移动」按钮。 */
       createElement(
         'div',
         {
           className: 'webin-title',
           key: 'title',
           style: { display: floatShown ? 'flex' : 'none' },
-          onPointerDown: startDrag('move'),
-          onPointerMove: onDragMove,
-          onPointerUp: onDragEnd,
-          onPointerCancel: onDragEnd,
         },
         [
           createElement('span', { className: loggedIn ? 'webin-dot ok' : 'webin-dot', key: 'dot' }),
-          createElement('span', { className: 'webin-title-name', key: 'name' }, `${provider.name} · 网页版对话`),
-          // 标题栏空白处即拖动柄（startDrag 在父级 onPointerDown 上）；
-          // 「最小化」按钮已移除——收起走右下角头像，标题栏只留拖动语义。
+          createElement('span', { className: 'webin-title-name', key: 'name' }, `${provider.name} · 网页版AI对话`),
         ],
       ),
       createElement('div', { className: 'webin-body', key: 'body' }, [
@@ -4634,7 +4630,7 @@ const EARLY_GIVE_UP_MS = 120_000
               createElement(
                 'div',
                 { className: 'webin-settings-head' },
-                createElement('span', { className: 'webin-settings-title' }, '网页版对话 · 设置'),
+                createElement('span', { className: 'webin-settings-title' }, '网页版AI对话 · 设置'),
                 createElement(
                   'button',
                   {
@@ -5766,6 +5762,26 @@ export function LdwSettings(): unknown {
             onClick: () => void loadArchive(),
           },
           '刷新',
+        ),
+        createElement(
+          'button',
+          {
+            type: 'button',
+            className: 'ldw-linkbtn',
+            onClick: async () => {
+              try {
+                const res = await fetchJson(`${LDW_API}/archive/open`, undefined, 5000)
+                if (res === undefined) setNote('打开归档文件夹失败（host 无响应）')
+                else {
+                  const d = (await res.json()) as { ok?: boolean; reason?: string }
+                  if (d.ok !== true) setNote(`打开失败：${d.reason ?? '未知'}`)
+                }
+              } catch {
+                setNote('打开归档文件夹失败')
+              }
+            },
+          },
+          '打开归档文件夹',
         ),
       ),
       createElement(

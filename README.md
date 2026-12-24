@@ -1,5 +1,7 @@
 # dsh-webin
 
+> **v0.3.11 更新**：浮窗拖动收紧（只「移动」按钮可拖，标题栏不再拖）、移动按钮样式明显化（圆角矩形+边框）；归档增强（「打开归档文件夹」按钮、自动生成总览 _总览.md 与各归档双向链接）；模型选择器合并为单组「网页版AI对话」（所有平台模型集中，插件显示名统一改「网页版AI对话」）。内部 npm 包名/插件 id/仓库名不变。
+>
 > **v0.3.10 更新**：设置页「归档文件」列表优化——.md 文件排最前，.jsonl 后缀标注「（结构化副本，机器读）」，_index.json 标注「（索引，自动生成）」；标题 hint 改为「归档 Markdown 在前，jsonl 为结构化副本」。
 >
 > **v0.3.9 更新**：修复 DSH 会话标题生成请求被当成「用户原话」填进元宝输入框的 bug——DSH 的 `dsh-session-title-llm` 插件会向最近路由的 provider 发一条单条 user 消息（`Generate the session title from this JSON array of human messages: [...]`），旧逻辑把它原样打进网页（页面上出现那行英文 JSON 提示、元宝不回或回垃圾、还挤掉用户真正想发的话）；现在识别后完全不经浏览器，从 JSON 数组本地截出短标题交回 DSH。
@@ -35,7 +37,7 @@
 | 原始项目 / 作者 | `cv-superding/dsh-webin` / moChen（v0.2.25 = `dfa5262`）|
 | 前任派生 | `biezhixiwodainiwanzhangba/dsh-webin`（v0.3.0）|
 | 本仓库 | `https://github.com/sh-sotech/dsh-webin` |
-| 当前版本 | **v0.3.10**（2026-12-24，见 [CHANGELOG.md](CHANGELOG.md)）|
+| 当前版本 | **v0.3.11**（2026-12-24，见 [CHANGELOG.md](CHANGELOG.md)）|
 | 本地项目路径 | `F:\AgentWorkspace\_projects\20261223_dsh_webin` |
 | 许可证 | Apache-2.0，修改说明见 [NOTICE](NOTICE)，改动清单见 [CHANGELOG.md](CHANGELOG.md) |
 

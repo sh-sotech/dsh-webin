@@ -39,7 +39,7 @@ import { homedir } from 'node:os'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import { createAdapter, JobQueue, routeFor, ROUTE_PREFIX } from './adapter'
 import type { CursorStore, SessionCursor } from './adapter'
-import { archiveTurn, resolveArchiveDir, DEFAULT_ARCHIVE_DIRNAME, type TurnRecord } from './archive'
+import { archiveTurn, resolveArchiveDir, DEFAULT_ARCHIVE_DIRNAME, openArchiveFolder, type TurnRecord } from './archive'
 import {
   normalizeNote,
   parseSessionFile,
@@ -820,7 +820,7 @@ export async function apply(ctx: {
    *   不重注册就不会触发 `llm/adapters-updated`，选择器会一直显示旧清单。
    */
   const syncProviders = (force = false): void => {
-    const routes = registry.all().map((p) => routeFor(p.id))
+    const routes = ['webin-webai', ...registry.all().map((p) => routeFor(p.id))]
     // 路由集合没变就不动 —— 重复注册同一个 provider 会抛 DUPLICATE_ADAPTER
     if (!force && routes.length === registeredRoutes.length && routes.every((r, i) => r === registeredRoutes[i])) return
     for (const route of registeredRoutes) disposers.get(route)?.()
@@ -1727,7 +1727,20 @@ export async function apply(ctx: {
           const text = buf.subarray(0, LIMIT).toString('utf8')
           sendJson(res, 200, { ok: true, name, size: st.size, mtime: st.mtimeMs, truncated, text })
         } catch {
-          sendJson(res, 404, { ok: false, reason: 'not-found' })
+          sendJson(res, 500, { ok: false, reason: 'read-failed' })
+        }
+        return
+      }
+
+      // POST /archive/open —— 用系统文件管理器打开归档文件夹。
+      if (method === 'POST' && pathname === `${API_PREFIX}/archive/open`) {
+        const cfg = readConfig().config
+        const dir = resolveArchiveDir(cfg.archiveDir)
+        try {
+          await openArchiveFolder(dir)
+          sendJson(res, 200, { ok: true, dir })
+        } catch (error) {
+          sendJson(res, 500, { ok: false, reason: (error as Error)?.message ?? String(error) })
         }
         return
       }

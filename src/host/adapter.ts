@@ -1756,6 +1756,9 @@ export function createAdapter(deps: AdapterDeps) {
 
   return {
     providerInfo(provider: string) {
+      if (provider === 'webin-webai') {
+        return { id: provider, name: '网页版AI对话' }
+      }
       const hit = registry.all().find((p) => routeFor(p.id) === provider)
       return { id: provider, name: hit?.name ?? provider }
     },
@@ -1794,6 +1797,14 @@ export function createAdapter(deps: AdapterDeps) {
        * 关掉展示而中断。
        */
       if (deps.exposeModels !== undefined && deps.exposeModels() === false) return Promise.resolve([])
+      // 总路由 webin-webin：列出所有已登录平台的模型
+      if (provider === 'webin-webai') {
+        const loggedInProviders = registry.all().filter((p) => loggedIn(p.id))
+        const all = loggedInProviders.flatMap((p) =>
+          p.models.map((spec) => modelInfoFor(routeFor(p.id), p, spec))
+        )
+        return Promise.resolve(all)
+      }
       const hit = registry.all().find((p) => routeFor(p.id) === provider)
       if (hit === undefined) return Promise.resolve([])
       if (!loggedIn(hit.id)) {
@@ -1804,11 +1815,26 @@ export function createAdapter(deps: AdapterDeps) {
     },
 
     resolveModel(provider: string, model: string) {
+      if (provider === 'webin-webai') {
+        const parsed = parseModel(model)
+        const plat = registry.get(parsed.providerId)
+        const spec = plat.models.find((m) => m.id === parsed.modelId) ?? plat.models[0]!
+        return Promise.resolve(resolvedModelInfo(routeFor(plat.id), plat, spec, String(model ?? '')))
+      }
       const { provider: plat, spec } = resolve(provider, String(model ?? ''))
       return Promise.resolve(resolvedModelInfo(provider, plat, spec, String(model ?? '')))
     },
 
     prepareCall(provider: string, model: string) {
+      if (provider === 'webin-webai') {
+        const parsed = parseModel(model)
+        const plat = registry.get(parsed.providerId)
+        const spec = plat.models.find((m) => m.id === parsed.modelId) ?? plat.models[0]!
+        return Promise.resolve({
+          model: resolvedModelInfo(routeFor(plat.id), plat, spec, String(model ?? '')),
+          stream: (options: Parameters<typeof streamOnce>[0]) => streamOnce(options),
+        })
+      }
       const { provider: plat, spec } = resolve(provider, String(model ?? ''))
       return Promise.resolve({
         model: resolvedModelInfo(provider, plat, spec, String(model ?? '')),
