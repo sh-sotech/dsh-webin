@@ -81,11 +81,11 @@ if (pkg !== undefined) {
 }
 
 // ---- 2) junction ----
-console.log('\n[2] node_modules 链接')
+console.log('\n[2] node_modules 运行副本')
 let linkedOk = false
 try {
   const st = lstatSync(LINKED)
-  const isLink = st.isSymbolicLink() || (st.attributes ?? 0) & 0x400 // ReparsePoint
+  const isReparse = (st.attributes ?? 0) & 0x400 // ReparsePoint（junction / 符号链接）
   let target = ''
   try {
     target = readlinkSync(LINKED)
@@ -94,8 +94,24 @@ try {
   }
   linkedOk = existsSync(join(LINKED, 'package.json'))
   check('node_modules/dsh-webin 可解析', linkedOk)
-  check('链接目标指向源目录', target === '' || resolve(target) === resolve(SRC), `target=${target}`)
-  void isLink
+  /**
+   * v0.3.12 起运行副本**不再是 junction**，而是独立真实目录。
+   *
+   * 原因：DSH 插件管理器用 pnpm 安装插件，pnpm 会对着 `node_modules\dsh-webin`
+   * 做 rename / 替换。当它是 junction（指回项目目录）时，pnpm 的中间步骤
+   * 会直接打到**项目目录本体**上 —— 曾把项目 `.git` 的 HEAD/config/index 弄丢。
+   *
+   * 解除 junction 后，pnpm 再动这个目录也只会影响副本，不会碰项目目录。
+   */
+  check('运行副本不是 junction（避免 pnpm 误伤项目目录）', isReparse === 0, `reparse=${isReparse}`)
+  check(
+    '运行副本是独立目录（不指向源目录）',
+    target === '' || resolve(target) !== resolve(SRC),
+    `target=${target}`,
+  )
+  check('运行副本含 lib/index.js', existsSync(join(LINKED, 'lib', 'index.js')))
+  check('运行副本含 lib/client.js', existsSync(join(LINKED, 'lib', 'client.js')))
+  check('运行副本含 cordis.patch.yml', existsSync(join(LINKED, 'cordis.patch.yml')))
 } catch (e) {
   check('node_modules/dsh-webin 存在', false, String(e?.message))
 }
