@@ -4306,7 +4306,7 @@ const EARLY_GIVE_UP_MS = 120_000
    */
   const fixAttemptsRef = useRef(0)
   useLayoutEffect(() => {
-    if (!visible) {
+    if (mode !== 'float') {
       fixAttemptsRef.current = 0
       return
     }
@@ -4726,7 +4726,9 @@ const EARLY_GIVE_UP_MS = 120_000
  */
 const LDW_API = '/dsh-webin/api'
 
-/**
+/** 「+」菜单里那条命令贡献的显示名（conversation.view 标签已在 v0.3.3 移除，菜单还在用）。 */
+const VIEW_NAME = '网页版对话'
+
 /** 设置页导航行的显示名（比标签多两个字，和面板区分开）。 */
 const SETTINGS_NAME = '网页版对话设置'
 
