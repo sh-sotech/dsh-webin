@@ -39,7 +39,7 @@ ok('client 不再 import DEFAULT_PROVIDER_ID', !/import \{ DEFAULT_PROVIDER_ID/.
 ok('有写回 effect', /useEffect\(\(\) => \{\s*writePlatformId\(platformId\)\s*\}, \[platformId\]\)/.test(src));
 
 console.log('[4] 启动直开');
-ok('首启浮窗模式无条件返回 float', /function readFloatMode\(\): WindowMode \{[\s\S]*?return 'float'/s.test(src));
+ok('首启模式读存储、缺省为 minimized', /function readFloatMode\(\): WindowMode \{[\s\S]*?localStorage\.getItem\(MODE_STORAGE_KEY\)[\s\S]*?'minimized'/s.test(src));
 ok('LdwHost mode 初值走 readFloatMode', /const \[mode, setMode\] = useState<WindowMode>\(\(\) => readFloatMode\(\)\)/.test(src));
 ok('宿主常驻挂在 shell.overlay', /ctx\.slots\.inject\('shell\.overlay'[\s\S]*?LdwHost/s.test(src));
 ok('host 注册不是标签 scope', !/ctx\.views?\.(?:register|inject)|conversation\.view[\s\S]{0,100}register/.test(src));

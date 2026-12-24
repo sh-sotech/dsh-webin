@@ -850,10 +850,13 @@ interface DragState {
   origin: FloatRect
 }
 
-/** 每次启动都默认浮窗；只保留矩形，不恢复最小化或旧 tab 状态。 */
+/** 启动默认最小化为悬浮头像；有记忆则恢复上次选择（float 或 minimized）。 */
 function readFloatMode(): WindowMode {
-  void MODE_STORAGE_KEY
-  return 'float'
+  try {
+    return parseMode(window.localStorage.getItem(MODE_STORAGE_KEY))
+  } catch {
+    return 'minimized'
+  }
 }
 
 function writeFloatMode(mode: WindowMode): void {

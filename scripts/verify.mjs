@@ -25,7 +25,7 @@ const checks = [
   ['注册 shell.overlay（常驻宿主）', src.includes('shell.overlay')],
   ['宿主 id = ldw-host', src.includes('ldw-host')],
   ['order = 20', /order:\s*20/.test(src)],
-  ['默认浮窗与最小化两态', /react\.useState\)\(\(\) => readFloatMode\(\)\)/.test(src) && src.includes('setMode("minimized")')],
+  ['默认最小化悬浮头像与浮窗两态', /react\.useState\)\(\(\) => readFloatMode\(\)\)/.test(src) && src.includes('setMode("minimized")')],
   ['宿主组件存在', src.includes('webin-host')],
   ['宿主不重建 DOM（只改 style）', src.includes('visibility')],
   ['最小化头像使用绿色边框', src.includes('.webin-avatar.webin-avatar-minimized{border:2px solid var(--dsw-alias-state-success-primary)}')],

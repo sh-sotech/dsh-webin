@@ -1,6 +1,8 @@
 # dsh-webin
 
-> **v0.3.4 更新**：浮窗底边在默认显示、拖动、缩放和恢复旧矩形时均避开输入框右下角「+」按钮（保留 130px 点击区）。插件加载后会直接在常驻浮窗中启动，首启默认豆包，不依赖输入框「+」菜单激活。
+> **v0.3.5 更新**：插件加载后默认只显示右下角悬浮头像（最小化态），不再自动展开浮窗、不会遮挡输入框「+」按钮；点击头像展开浮窗，标题栏「最小化」或头像可切回。首启默认豆包，平台/模式选择会被记住。
+>
+> **v0.3.4 更新**：浮窗底边在默认显示、拖动、缩放和恢复旧矩形时均避开输入框右下角「+」按钮（保留 130px 点击区）。
 
 > **仅桌面版 DSH 可用。** 本插件依赖 Electron 宿主的 webview guest 桥（`globalThis.dshDesktop.browser`）。
 > 纯 Web 版 DSH 没有这个桥 —— 装了只会显示「面板未就绪」，不是 bug。
@@ -23,7 +25,7 @@
 | 原始项目 / 作者 | `cv-superding/dsh-webin` / moChen（v0.2.25 = `dfa5262`）|
 | 前任派生 | `biezhixiwodainiwanzhangba/dsh-webin`（v0.3.0）|
 | 本仓库 | `https://github.com/sh-sotech/dsh-webin` |
-| 当前版本 | **v0.3.4**（2026-12-24，见 [CHANGELOG.md](CHANGELOG.md)）|
+| 当前版本 | **v0.3.5**（2026-12-24，见 [CHANGELOG.md](CHANGELOG.md)）|
 | 本地项目路径 | `F:\AgentWorkspace\_projects\20261223_dsh_webin` |
 | 许可证 | Apache-2.0，修改说明见 [NOTICE](NOTICE)，改动清单见 [CHANGELOG.md](CHANGELOG.md) |
 
@@ -194,7 +196,8 @@ dsh plugin --profile desktop add dsh-webin
 ## 浮窗
 
 面板以**独立浮窗**的形式打开：不遮挡 DSH 的输入框、不加遮罩、不锁焦点，
-可以拖动、缩放、最小化。启动后默认显示浮窗。
+可以拖动、缩放、最小化。插件加载后默认只显示右下角悬浮头像（最小化态），
+点击头像展开浮窗；上次选择的模式会被记住。
 
 | 入口 | 做法 |
 |---|---|

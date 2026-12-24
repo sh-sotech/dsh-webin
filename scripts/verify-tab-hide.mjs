@@ -24,7 +24,7 @@ console.log('=== 浮窗两态：标签与隐藏逻辑清理 ===\n')
 check('client 不注册 conversation.view', !src.includes("slots.inject('conversation.view'"))
 check('client 不再包含占位符和标签切换代码', !/LdwPlaceholder|openWebinTab|switchToLdwView|applyComposerHidden|hideInactiveTab/.test(src))
 check('配置中不再声明 hideInactiveTab', !config.includes('hideInactiveTab'))
-check('启动默认浮窗，旧 tab 状态归一为 float', /useState<WindowMode>\(\(\) => readFloatMode\(\)\)/.test(src) && /return 'float'/.test(readFileSync(join(ROOT, 'src', 'shared', 'float-window.ts'), 'utf8')))
+check('启动默认最小化悬浮头像，模式从存储读取', /useState<WindowMode>\(\(\) => readFloatMode\(\)\)/.test(src) && /localStorage\.getItem\(MODE_STORAGE_KEY\)/.test(src) && /: 'minimized'/.test(readFileSync(join(ROOT, 'src', 'shared', 'float-window.ts'), 'utf8')))
 check('README 说明会话派发回退', readme.includes('会话隔离暂时回退为按平台派发'))
 console.log(`\n结果：${pass} 通过 / ${fail} 失败`)
 process.exitCode = fail === 0 ? 0 : 1

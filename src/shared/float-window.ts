@@ -78,11 +78,11 @@ export const HIDDEN_LEFT = -10000
 
 const finite = (n: unknown): n is number => typeof n === 'number' && Number.isFinite(n)
 
-/** 从 localStorage 读出来的原始值 → 模式。启动不恢复旧模式，所有旧值和非法值都回 `float`。 */
+/** 从 localStorage 读出来的原始值 → 模式。缺失或非法值回 `minimized`（启动默认悬浮头像）。 */
 export function parseMode(value: unknown): WindowMode {
   return typeof value === 'string' && (WINDOW_MODES as readonly string[]).includes(value)
     ? (value as WindowMode)
-    : 'float'
+    : 'minimized'
 }
 
 /** 模式状态机（纯函数：同样的 (mode, action) 永远得到同样的结果）。 */
