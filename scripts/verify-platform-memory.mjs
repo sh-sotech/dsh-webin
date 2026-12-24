@@ -38,6 +38,13 @@ ok('不再用 DEFAULT_PROVIDER_ID 初始化平台', !/useState<string>\(DEFAULT_
 ok('client 不再 import DEFAULT_PROVIDER_ID', !/import \{ DEFAULT_PROVIDER_ID/.test(src));
 ok('有写回 effect', /useEffect\(\(\) => \{\s*writePlatformId\(platformId\)\s*\}, \[platformId\]\)/.test(src));
 
+console.log('[4] 启动直开');
+ok('首启浮窗模式无条件返回 float', /function readFloatMode\(\): WindowMode \{[\s\S]*?return 'float'/s.test(src));
+ok('LdwHost mode 初值走 readFloatMode', /const \[mode, setMode\] = useState<WindowMode>\(\(\) => readFloatMode\(\)\)/.test(src));
+ok('宿主常驻挂在 shell.overlay', /ctx\.slots\.inject\('shell\.overlay'[\s\S]*?LdwHost/s.test(src));
+ok('host 注册不是标签 scope', !/ctx\.views?\.(?:register|inject)|conversation\.view[\s\S]{0,100}register/.test(src));
+ok('浮窗直开不依赖 panelBridge 或 + 菜单', /ctx\.slots\.inject\('shell\.overlay'/s.test(src) && !/ctx\.slots\.inject\('shell\.overlay'[\s\S]*panelBridge/.test(src));
+
 console.log('[4] 产物');
 ok('bundle 含 key', bundle.includes('dsh-webin:platform'));
 ok('bundle 含默认 doubao', bundle.includes('doubao'));

@@ -35,13 +35,39 @@ const check = (name, got, want) => {
   else { fail++; console.log('  FAIL ' + name + '  got=' + JSON.stringify(got) + ' want=' + JSON.stringify(want)); }
 };
 
-/** 抠出一段函数源码（到行首的 "}" 为止）。 */
+/** 抠出一段顶层函数源码：按字符深度精确找到函数的闭合 }。 */
 const pickFn = (head) => {
   const at = src.indexOf(head);
   if (at === -1) throw new Error('找不到源码段：' + head);
   const rest = src.slice(at);
-  const stop = rest.indexOf('\n}\n');
-  return stop === -1 ? rest : rest.slice(0, stop + 2);
+  let depth = 0;
+  let started = false;
+  let inString = false;
+  let quote = '';
+  let escaped = false;
+  let lineComment = false;
+  let blockComment = false;
+  for (let i = 0; i < rest.length; i++) {
+    const c = rest[i];
+    const n = rest[i + 1];
+    if (lineComment) { if (c === '\n') lineComment = false; continue; }
+    if (blockComment) { if (c === '*' && n === '/') { blockComment = false; i++; } continue; }
+    if (inString) {
+      if (escaped) escaped = false;
+      else if (c === '\\') escaped = true;
+      else if (c === quote) inString = false;
+      continue;
+    }
+    if (c === '/' && n === '/') { lineComment = true; i++; continue; }
+    if (c === '/' && n === '*') { blockComment = true; i++; continue; }
+    if (c === '\"' || c === "'" || c === '`') { inString = true; quote = c; continue; }
+    if (c === '{') { started = true; depth++; }
+    else if (c === '}') {
+      depth--;
+      if (started && depth === 0) return rest.slice(0, i + 1);
+    }
+  }
+  throw new Error('函数未闭合：' + head);
 };
 
 console.log('=== 输入框「+」菜单入口 ===');
@@ -79,6 +105,7 @@ console.log('\n[3] 行为：webinMenuRows 的行结构（真跑）');
   };
   const sandbox = {
     readPlatformId: () => 'doubao',
+    readFloatMode: () => 'float',
     registryRef: {
       current: {
         all: () => fakeRegistry.providers,
@@ -117,8 +144,11 @@ console.log('\n[4] 行为：pickWebinMenuRow 的分发（真跑）');
     openPanelFromMenu: (pid) => { calls.push({ open: pid === undefined ? null : pid }); return ''; },
     selectWebinModel: (dirs, session, pid, mid) => { calls.push({ model: [pid, mid] }); return Promise.resolve(); },
   };
-  const stripped = body
-    .replace('function pickWebinMenuRow(option: { id?: unknown }, session: unknown, modelDirectories: unknown): void', 'function pickWebinMenuRow(option, session, modelDirectories)')
+  const bodyAt = body.indexOf('  const id =');
+  if (bodyAt === -1) throw new Error('找不到 pickWebinMenuRow 函数体');
+  const closeAt = body.lastIndexOf('\n}');
+  if (closeAt === -1) throw new Error('找不到 pickWebinMenuRow 函数闭合');
+  const stripped = 'function pickWebinMenuRow(option, session, modelDirectories) {\n' + body.slice(bodyAt, closeAt) + '\n}';
   const fn = vm.runInNewContext('(' + stripped.trim() + ')', sandbox);
   fn({ id: 'open' }, { sessionId: 's1' }, 'DIRS');
   fn({ id: 'platform:deepseek' }, { sessionId: 's1' }, 'DIRS');
