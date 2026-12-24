@@ -1188,6 +1188,49 @@ export function createAdapter(deps: AdapterDeps) {
   }
 
   /**
+   * ## DSH 的会话标题生成请求 —— 本地兜底，**不惊动浏览器**
+   *
+   * DSH 的 `dsh-session-title-llm` 插件在需要给会话起标题时，会向
+   * 「最近一次实际路由的 provider」（也就是本插件）发一条**单条 user 消息**：
+   *
+   *   Generate the session title from this JSON array of human messages:
+   *   [{"seq":9,"text":"上一次聊天我们说了啥"}]
+   *
+   * 旧行为：`userOnly` 路径把它当成「用户原话」原样填进元宝输入框 ——
+   * 页面上出现那行英文 JSON 提示（用户实测），元宝要么不回、要么回一串
+   * 标题垃圾，还污染网页对话、挤掉用户真正想发的那句话。
+   *
+   * 现在：识别后**完全不进任务队列**，从 JSON 数组里取最后一条人类消息
+   * 截成短标题直接交回 DSH。标题本来就该是短的，本地生成足够。
+   */
+  const TITLE_REQUEST_PREFIX = 'Generate the session title from this JSON array of human messages:'
+
+  /** 标题请求的 JSON 数组部分；不是标题请求则返回 undefined。 */
+  function detectTitleRequest(messages: ReadonlyArray<DshMessage>): string | undefined {
+    if (messages.length !== 1) return undefined
+    const m = messages[0]
+    if (m === undefined || m.role !== 'user') return undefined
+    const text = normalizeNewlines(contentToText(m.content)).trim()
+    if (!text.startsWith(TITLE_REQUEST_PREFIX)) return undefined
+    return text.slice(TITLE_REQUEST_PREFIX.length).trim()
+  }
+
+  /** 从 JSON 数组里取最后一条人类消息，截成短标题；坏数据兜底「新对话」。 */
+  function deriveTitle(jsonText: string): string {
+    try {
+      const arr = JSON.parse(jsonText) as unknown
+      if (!Array.isArray(arr)) return '新对话'
+      const last = arr[arr.length - 1] as { text?: unknown } | undefined
+      const t = typeof last?.text === 'string' ? last.text.trim() : ''
+      if (t === '') return '新对话'
+      const flat = t.replace(/\s+/g, ' ')
+      return flat.length > 20 ? flat.slice(0, 20) : flat
+    } catch {
+      return '新对话'
+    }
+  }
+
+  /**
    * 把一次模型调用变成 StreamChunk 流。
    *
    * 注意：这里**不返回 async generator 之外的东西**，
@@ -1250,6 +1293,25 @@ export function createAdapter(deps: AdapterDeps) {
           },
         },
       }
+      return
+    }
+
+    /**
+     * ## DSH 的会话标题生成请求 —— 本地兜底，不进网页
+     *
+     * 见上方 `detectTitleRequest` 的说明：旧行为会把这行英文 JSON 提示
+     * 原样填进元宝输入框（用户实测的故障），现在直接本地生成标题。
+     */
+    const titleJson = detectTitleRequest(options.messages)
+    if (titleJson !== undefined) {
+      const title = deriveTitle(titleJson)
+      deps.logger?.debug?.(`会话标题请求（本地兜底）：${title}`)
+      yield { type: 'block-start', index: 0, blockType: 'text' }
+      for (const piece of chunkText(title)) {
+        yield { type: 'text-delta', index: 0, text: piece }
+      }
+      yield { type: 'block-end', index: 0, block: { type: 'text', text: title } }
+      yield { type: 'finish', reason: { kind: 'stop' } }
       return
     }
 

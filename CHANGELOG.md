@@ -1,3 +1,12 @@
+## v0.3.9（2026-12-24）
+
+### 修复：DSH 会话标题生成请求不再打进网页
+
+- 现象（用户实测）：在 DSH 主界面用元宝模型发消息后，元宝页面出现 `Generate the session title from this JSON array of human messages: [{"seq":9,...}]` 这类英文 JSON 提示，然后没有正常回复。
+- 根因：DSH 的 `dsh-session-title-llm` 插件在需要给会话起标题时，会向「最近一次实际路由的 provider」（本插件）发一条**单条 user 消息**，内容就是那行标题生成提示；`userOnly` 路径把它当成「用户原话」原样填进了元宝输入框——既污染网页对话，又挤掉了用户真正想发的那句话。
+- 修复（`src/host/adapter.ts`）：`streamOnce` 在压缩摘要门禁之后新增标题请求识别（`detectTitleRequest`：恰好一条 user 消息且文本以 `Generate the session title from this JSON array of human messages:` 开头）；识别后**完全不经任务队列/浏览器**，从 JSON 数组取最后一条人类消息压平截断成 ≤20 字符的短标题（`deriveTitle`，坏数据兜底「新对话」），直接以 text 块交回 DSH。
+- 影响范围之外：正常对话轮次、工具调用、归档逻辑均不受影响。
+
 ## v0.3.8（2026-12-24）
 
 ### 设置入口 / 登录卡片移除 / 连接状态修复 / 归档可观察

@@ -1,5 +1,7 @@
 # dsh-webin
 
+> **v0.3.9 更新**：修复 DSH 会话标题生成请求被当成「用户原话」填进元宝输入框的 bug——DSH 的 `dsh-session-title-llm` 插件会向最近路由的 provider 发一条单条 user 消息（`Generate the session title from this JSON array of human messages: [...]`），旧逻辑把它原样打进网页（页面上出现那行英文 JSON 提示、元宝不回或回垃圾、还挤掉用户真正想发的话）；现在识别后完全不经浏览器，从 JSON 数组本地截出短标题交回 DSH。
+>
 > **v0.3.8 更新**：浮窗工具条新增「⚙ 设置」按钮——点击打开覆盖视口的设置面板（DSH 没有「打开设置页」的 API，插件自包含渲染同一个设置组件）；设置页「登录」卡片移除（登录判据不实：页面显示已登录、切到该平台仍需几秒才真正登录）；「在线客户端 0 个」修复（host `/status` 补 `lastSeen`）；归档每轮落盘打一行日志、归档空态补说明。
 >
 > **v0.3.7 更新**：浮窗交互调整——标题栏「最小化」移除（收起走右下角头像），工具条「浮窗」按钮改为「移动」拖动柄（按住拖浮窗）；工具条「诊断」按钮移除；设置页新增「连接状态」卡片与「归档文件」浏览（可查看/打开归档 Markdown）。
@@ -31,7 +33,7 @@
 | 原始项目 / 作者 | `cv-superding/dsh-webin` / moChen（v0.2.25 = `dfa5262`）|
 | 前任派生 | `biezhixiwodainiwanzhangba/dsh-webin`（v0.3.0）|
 | 本仓库 | `https://github.com/sh-sotech/dsh-webin` |
-| 当前版本 | **v0.3.8**（2026-12-24，见 [CHANGELOG.md](CHANGELOG.md)）|
+| 当前版本 | **v0.3.9**（2026-12-24，见 [CHANGELOG.md](CHANGELOG.md)）|
 | 本地项目路径 | `F:\AgentWorkspace\_projects\20261223_dsh_webin` |
 | 许可证 | Apache-2.0，修改说明见 [NOTICE](NOTICE)，改动清单见 [CHANGELOG.md](CHANGELOG.md) |
 
