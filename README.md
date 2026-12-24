@@ -1,5 +1,7 @@
 # dsh-webin
 
+> **v0.3.4 更新**：浮窗底边在默认显示、拖动、缩放和恢复旧矩形时均避开输入框右下角「+」按钮（保留 130px 点击区）。
+
 > **仅桌面版 DSH 可用。** 本插件依赖 Electron 宿主的 webview guest 桥（`globalThis.dshDesktop.browser`）。
 > 纯 Web 版 DSH 没有这个桥 —— 装了只会显示「面板未就绪」，不是 bug。
 
@@ -21,7 +23,7 @@
 | 原始项目 / 作者 | `cv-superding/dsh-webin` / moChen（v0.2.25 = `dfa5262`）|
 | 前任派生 | `biezhixiwodainiwanzhangba/dsh-webin`（v0.3.0）|
 | 本仓库 | `https://github.com/sh-sotech/dsh-webin` |
-| 当前版本 | **v0.3.3**（2026-12-24，见 [CHANGELOG.md](CHANGELOG.md)）|
+| 当前版本 | **v0.3.4**（2026-12-24，见 [CHANGELOG.md](CHANGELOG.md)）|
 | 本地项目路径 | `F:\AgentWorkspace\_projects\20261223_dsh_webin` |
 | 许可证 | Apache-2.0，修改说明见 [NOTICE](NOTICE)，改动清单见 [CHANGELOG.md](CHANGELOG.md) |
 

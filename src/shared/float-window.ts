@@ -71,6 +71,8 @@ export const FLOAT_EDGE_MARGIN = 24
 /** 拖动时至少留在视口里的宽度 / 高度（保证标题栏还能抓回来）。 */
 export const FLOAT_KEEP_VISIBLE_X = 96
 export const FLOAT_KEEP_VISIBLE_Y = 36
+/** 输入框右下角「+」按钮的点击保护区：浮窗底边至少离视口底部 130px。 */
+export const FLOAT_BOTTOM_RESERVED = 130
 /** 隐藏时把宿主挪到的 x（不能在视口内）。 */
 export const HIDDEN_LEFT = -10000
 
@@ -107,21 +109,22 @@ export function nextCycleMode(mode: WindowMode): WindowMode {
   return parseMode(mode) === 'float' ? 'minimized' : 'float'
 }
 
-/** 默认矩形：偏右下、占视口约 80% × 82%（封顶 1280 × 860），不小于最小尺寸、不超出视口。 */
+/** 默认矩形：偏右下、占视口约 80% × 82%（封顶 1280 × 860），并给输入框底部留出点击区。 */
 export function defaultFloatRect(viewport: Viewport): FloatRect {
   const vw = Math.max(1, finite(viewport?.width) ? viewport.width : 1280)
   const vh = Math.max(1, finite(viewport?.height) ? viewport.height : 800)
+  const maxHeight = Math.max(1, vh - Math.min(FLOAT_BOTTOM_RESERVED, Math.max(0, vh - 1)))
   const width = Math.min(
     vw,
     Math.max(FLOAT_MIN_WIDTH, Math.min(FLOAT_DEFAULT_WIDTH, Math.round(vw * FLOAT_DEFAULT_WIDTH_RATIO))),
   )
   const height = Math.min(
-    vh,
-    Math.max(FLOAT_MIN_HEIGHT, Math.min(FLOAT_DEFAULT_HEIGHT, Math.round(vh * FLOAT_DEFAULT_HEIGHT_RATIO))),
+    maxHeight,
+    Math.max(Math.min(FLOAT_MIN_HEIGHT, maxHeight), Math.min(FLOAT_DEFAULT_HEIGHT, Math.round(vh * FLOAT_DEFAULT_HEIGHT_RATIO))),
   )
   return {
     left: Math.max(0, Math.round(vw - width - FLOAT_EDGE_MARGIN * 2)),
-    top: Math.max(0, Math.round((vh - height) / 2)),
+    top: Math.min(Math.max(0, Math.round((vh - height) / 2)), maxHeight - height),
     width,
     height,
   }
@@ -146,9 +149,11 @@ export function clampFloatRect(rect: FloatRect, viewport: Viewport): FloatRect {
   }
   /** 视口比最小尺寸还小时，以视口为上限（浮窗不能永远比窗口大）。 */
   const width = Math.min(vw, Math.max(Math.min(FLOAT_MIN_WIDTH, vw), rect.width))
-  const height = Math.min(vh, Math.max(Math.min(FLOAT_MIN_HEIGHT, vh), rect.height))
+  /** 输入框底边留出保护区；屏幕极矮时至少保留 1px 的浮窗可用高度。 */
+  const maxHeight = Math.max(1, vh - Math.min(FLOAT_BOTTOM_RESERVED, Math.max(0, vh - 1)))
+  const height = Math.min(maxHeight, Math.max(Math.min(FLOAT_MIN_HEIGHT, maxHeight), rect.height))
   const left = Math.min(Math.max(rect.left, FLOAT_KEEP_VISIBLE_X - width), vw - FLOAT_KEEP_VISIBLE_X)
-  const top = Math.min(Math.max(rect.top, 0), Math.max(0, vh - FLOAT_KEEP_VISIBLE_Y))
+  const top = Math.min(Math.max(rect.top, 0), maxHeight - height)
   return {
     left: Math.round(left),
     top: Math.round(top),
