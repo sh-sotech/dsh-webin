@@ -52,6 +52,7 @@
   },
   "scripts": {
     "build": "node scripts/build.mjs",
+    "sync": "node scripts/sync-runtime.mjs",
     "verify": "node scripts/verify.mjs",
     "verify:host": "node scripts/verify-host.mjs",
     "verify:snapshot": "node scripts/verify-snapshot.mjs",
