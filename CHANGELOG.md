@@ -1,3 +1,13 @@
+## v0.3.6（2026-12-24）
+
+### 移除：输入框「+」菜单入口整体撤掉
+
+- 用户明确「该插件不再需要从加号入口进入」：删除 `src/client/index.ts` 里宿主 commandUi 客户端命令贡献整段（`ctx.inject(['commandUi'], …)` effect、`webinMenuRows` / `pickWebinMenuRow` / `selectWebinModel` / `openPanelFromMenu` / `toggleFloatFromMenu` / `WebinMenuRow` / `ScopeLike` / `CommandUiLike` / `VIEW_NAME`），`apply` 的 ctx 签名去掉 `inject`。
+- `PanelBridge` 收窄为只剩 `open(platformId?)`（切平台 + `setMode('float')`），继续服务设置页「去登录 / 打开」；`panelBridge` 赋值/摘除逻辑不变。
+- 激活方式只剩两条：右下角悬浮头像（`shell.overlay` 常驻宿主，浮窗 ↔ 最小化两态）与插件设置页（`settings.section`）。
+- 验证脚本同步：`verify-login-gate` 第 [10] 段改为断言「不再注册 commandUi 贡献且 panelBridge/settings.section 仍在」；`verify-float`、`verify-command-menu`（重写为移除断言）、`verify-labels` 同步更新。
+- README 去掉「+」菜单入口说明，版本同步至 0.3.6。
+
 ## v0.3.5（2026-12-24）
 
 ### 修复：插件加载后默认收起为悬浮头像

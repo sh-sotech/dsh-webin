@@ -1,5 +1,7 @@
 # dsh-webin
 
+> **v0.3.6 更新**：输入框「+」菜单入口整体移除——不再注册 commandUi 命令贡献，相关行/分发/切模型代码全部删除；激活方式只剩右下角悬浮头像（点击展开浮窗）与插件设置页（设置 → 网页版对话设置，「去登录 / 打开」仍可拉起浮窗）。
+>
 > **v0.3.5 更新**：插件加载后默认只显示右下角悬浮头像（最小化态），不再自动展开浮窗、不会遮挡输入框「+」按钮；点击头像展开浮窗，标题栏「最小化」或头像可切回。首启默认豆包，平台/模式选择会被记住。
 >
 > **v0.3.4 更新**：浮窗底边在默认显示、拖动、缩放和恢复旧矩形时均避开输入框右下角「+」按钮（保留 130px 点击区）。
@@ -25,7 +27,7 @@
 | 原始项目 / 作者 | `cv-superding/dsh-webin` / moChen（v0.2.25 = `dfa5262`）|
 | 前任派生 | `biezhixiwodainiwanzhangba/dsh-webin`（v0.3.0）|
 | 本仓库 | `https://github.com/sh-sotech/dsh-webin` |
-| 当前版本 | **v0.3.5**（2026-12-24，见 [CHANGELOG.md](CHANGELOG.md)）|
+| 当前版本 | **v0.3.6**（2026-12-24，见 [CHANGELOG.md](CHANGELOG.md)）|
 | 本地项目路径 | `F:\AgentWorkspace\_projects\20261223_dsh_webin` |
 | 许可证 | Apache-2.0，修改说明见 [NOTICE](NOTICE)，改动清单见 [CHANGELOG.md](CHANGELOG.md) |
 
@@ -108,7 +110,7 @@ dsh plugin --profile desktop add dsh-webin
 > 官方 DSH Desktop 用的就是这个保留名；用 `dsh web` 的人则是 `web`。
 > 装错 profile 的典型症状就是“插件看不见”。
 
-装完**重启 DSH**（host 半没有热重载）。「+」菜单中打开浮窗，
+装完**重启 DSH**（host 半没有热重载）。点击右下角悬浮头像展开浮窗，
 即可使用真实网页版（DeepSeek / 豆包 / 元宝 / Kimi / 通义…）。
 
 > **模型选择器里默认不出现任何 LDW 条目**（`exposeModelsInPicker: false`）。
@@ -201,7 +203,7 @@ dsh plugin --profile desktop add dsh-webin
 
 | 入口 | 做法 |
 |---|---|
-| 打开 / 还原 | 输入框旁「+」菜单里的「打开浮窗 / 还原浮窗」；工具条上的平台下拉可切换平台 |
+| 打开 / 还原 | 点击右下角悬浮头像展开浮窗；工具条上的平台下拉可切换平台 |
 | 最小化 / 还原 | 标题栏「最小化」或右下角浮动头像切换；只在「浮窗 ↔ 最小化」两态间循环 |
 
 浮窗里是完整网页（工具条 + 网页），网页占满整个浮窗宽度。

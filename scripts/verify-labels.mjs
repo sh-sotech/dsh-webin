@@ -73,25 +73,18 @@ console.log('=== 面板命名 / 工具条 ===\n')
 
 console.log('[1] 显示名常量')
 {
-  check('VIEW_NAME = 网页版对话', /const VIEW_NAME = '网页版对话'/.test(src))
   check('SETTINGS_NAME = 网页版对话设置', /const SETTINGS_NAME = '网页版对话设置'/.test(src))
-  check('两个 label 都指向 VIEW_NAME（视图 + 输入框入口）', (src.match(/label: \(\) => VIEW_NAME/g) ?? []).length, 2)
   check('设置分区 label 指向 SETTINGS_NAME', src.includes('label: () => SETTINGS_NAME'))
   check('⭐ 没有残留 label: () => \'LDW\'', !/label: \(\) => 'LDW/.test(src))
+  /** v0.3.6：「+」菜单入口移除后 VIEW_NAME 一并删除，不再有第二个 label。 */
+  check('VIEW_NAME 已随「+」菜单一并移除', !/VIEW_NAME/.test(src))
 }
 
-console.log('\n[2] DOM 文本匹配：新旧都认')
+console.log('\n[2] DOM 文本匹配：视图标签已在 v0.3.3 移除')
 {
-  const isViewLabel = extractFn('isViewLabel')
-  check('新名命中', isViewLabel('网页版对话'), true)
-  check('设置行命中', isViewLabel('网页版对话设置'), true)
-  check('旧代号仍命中', isViewLabel('LDW'), true)
-  check('带徽标的文本命中', isViewLabel('网页版对话 3'), true)
-  check('对话标签不误命中', isViewLabel('对话'), false)
-  check('上下文标签不误命中', isViewLabel('上下文'), false)
-  check('空文本不命中', isViewLabel(''), false)
-  check('switchToLdwView 走同一判定', src.includes('if (!isViewLabel(text)) continue'))
-  check('设置页导航也认中文名', src.includes("text.includes(VIEW_NAME)"))
+  /** conversation.view 标签与 switchToLdwView/isViewLabel 在 v0.3.3 已整体删除，v0.3.6 再删「+」菜单。 */
+  check('isViewLabel 已不存在', !/function isViewLabel/.test(src))
+  check('switchToLdwView 已不存在', !/switchToLdwView/.test(src))
 }
 
 console.log('\n[3] 工具条：只留人话')
@@ -131,8 +124,10 @@ console.log('\n[5] CSS：圆角裁切 + 弱化 chrome')
 console.log('\n[6] 其余用户可见文案不再出现 LDW')
 {
   check('设置页标题', src.includes("createElement('h2', null, '网页版对话接入')"))
-  check('输入框入口按钮', src.includes("'网页版对话'"))
-  check('验证墙提示改到标签', src.includes('请在「网页版对话」标签里人工完成验证'))
+  /** 「网页版对话」裸串随「+」菜单 VIEW_NAME 一起移除；设置页用的是「网页版对话设置」。 */
+  check('不再有「+」菜单入口的裸标签', !src.includes("'网页版对话'"))
+  /** 验证墙提示随 conversation.view 标签在 v0.3.3 一起移除。 */
+  check('验证墙标签提示已随标签模式移除', !src.includes('请在「网页版对话」标签里人工完成验证'))
   check('没有「LDW 面板」残留', !src.includes('LDW 面板'))
 }
 

@@ -311,7 +311,8 @@ for (const gone of ['.webin-side', '.webin-plat']) {
 check('产物有浮窗模式的样式钩子', clientLib.includes('.webin-host.webin-float'), true)
 check('产物有模式 / 矩形持久化键（无抽屉键）', ['dsh-webin.float.mode', 'dsh-webin.float.rect'].every((k) => clientLib.includes(k)) && !clientLib.includes('dsh-webin.float.drawer'), true)
 check('矩形的键升到 v2（第一版按三栏存的矩形不再读回）', clientLib.includes('dsh-webin.float.' + 'rect.v2'), true)
-check('产物有「+」菜单的浮窗开关', clientLib.includes('toggleFloat'), true)
+check('不再注册「+」菜单 commandUi 贡献', !clientSrc.includes('commandUi') && !clientLib.includes('popupSelect'), true)
+check('产物保留设置页桥 panelBridge（去登录/打开浮窗仍用）', clientLib.includes('panelBridge'), true)
 const guestLine = "createElement('div', { className: 'webin-guest', key: 'guest', ref: guestRef })"
 check('guest 容器仍是源码里无条件渲染的同一行（切模式不重载网页的前提）', clientSrc.split(guestLine).length, 2)
 check('宿主盒子只由 hostBoxFor 计算', clientSrc.includes('const box = hostBoxFor(mode, floatRect)'), true)

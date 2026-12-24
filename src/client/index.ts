@@ -51,7 +51,6 @@ import {
   defaultFloatRect,
   hostBoxFor,
   moveFloatRect,
-  nextMode,
   nextCycleMode,
   parseMode,
   parseFloatRect,
@@ -4259,11 +4258,10 @@ const EARLY_GIVE_UP_MS = 120_000
   }, [ready, provider.id])
 
   /**
-   * 把面板动作暴露给「+」菜单里那条命令贡献。
+   * 把「打开对应平台浮窗」暴露给设置页（插件作用域拿不到组件 state）。
    *
-   * 命令贡献跑在插件作用域（拿不到这个组件的 state），而切平台要改这里的
-   * platformId —— 所以挂载时把入口挂到模块级 panelBridge 上，卸载时摘掉。
-   * 摘掉之后菜单里点「打开网页版对话」会明确说「面板还没挂载」，不静默失败。
+   * LdwHost 挂载时把入口挂到模块级 panelBridge，卸载时摘掉；
+   * 摘掉之后设置页点「去登录 / 打开」会明确说「浮窗尚未挂载」，不静默失败。
    */
   useEffect(() => {
     panelBridge = {
@@ -4272,19 +4270,6 @@ const EARLY_GIVE_UP_MS = 120_000
         setMode('float')
         return ''
       },
-      /** 打开浮窗（已是浮窗则无操作）。浮窗不依赖标签在前台，所以没有可失败的动作。 */
-      openFloat: (platformId?: string): string => {
-        if (platformId !== undefined && platformId !== '') switchPlatform(platformId)
-        setMode('float')
-        return ''
-      },
-      /** 浮窗 ↔ 最小化两态切换。 */
-      toggleFloat: (): string => {
-        const next = nextMode(modeRef.current, 'toggle')
-        setMode(next)
-        return ''
-      },
-      mode: (): WindowMode => modeRef.current,
     }
     return () => {
       panelBridge = null
@@ -4726,9 +4711,6 @@ const EARLY_GIVE_UP_MS = 120_000
  */
 const LDW_API = '/dsh-webin/api'
 
-/** 「+」菜单里那条命令贡献的显示名（conversation.view 标签已在 v0.3.3 移除，菜单还在用）。 */
-const VIEW_NAME = '网页版对话'
-
 /** 设置页导航行的显示名（比标签多两个字，和面板区分开）。 */
 const SETTINGS_NAME = '网页版对话设置'
 
@@ -4777,165 +4759,12 @@ function writePlatformId(id: string): void {
   }
 }
 
-/**
- * ## 「+」菜单里的入口（宿主 commandUi 的客户端命令贡献）
- *
- * 用户问过：能不能把「网页版对话」挪进输入框那个加号里，并且加上各平台 / 各模型的选项。
- *
- * ## 宿主给的路子（读源码确认，不是猜）
- *
- * 输入框的加号 = InputBar 的 onToggleCommandMenu => toggleCommandMenu(...)，打开的就是
- * 斜杠命令菜单；菜单候选由 CommandUiRuntime.candidates() 合成：宿主命令目录 + 客户端贡献
- * （@deepseek-ai/dsh-client-ui-commands 的 ctx.commandUi.register）。
- *
- * - ui.kind === 'action'：点下去直接跑客户端回调，不产生任何会话消息；
- * - ui.kind === 'popupSelect'：点下去弹二级列表 —— 用它列平台 / 模型。
- *
- * 所以这里只注册一条贡献 webin：二级列表里既有「打开网页版对话」，也有每个平台、
- * 以及每个平台下的每个模型。点哪条就把面板切到对应平台并打开浮窗。
- */
-interface WebinMenuRow {
-  id: string
-  label: string
-  detail?: string
-  active?: boolean
-  group?: { name: string; label: string }
-}
-
-/** 面板动作桥：命令贡献跑在插件作用域，真正切平台 / 开浮窗在 LdwHost 里。 */
+/** 设置页「去登录 / 打开」要用的面板动作桥：切平台并打开浮窗。 */
 interface PanelBridge {
   open(platformId?: string): string
-  /** 打开浮窗（已是浮窗则无操作）。 */
-  openFloat(platformId?: string): string
-  /** 浮窗 ↔ 最小化切换。 */
-  toggleFloat(): string
-  /** 当前模式。 */
-  mode(): WindowMode
 }
 
 let panelBridge: PanelBridge | null = null
-
-/**
- * 让「+」菜单里的行去动面板。
- *
- * 面板还没挂载时给出设置页入口反馈，不静默失败。
- */
-function openPanelFromMenu(platformId?: string): string {
-  if (panelBridge === null) {
-    return '「网页版对话」面板还没挂载 —— 先进入任意 DSH 会话，再点这里'
-  }
-  return panelBridge.open(platformId)
-}
-
-/** 「+」菜单里的「打开浮窗 / 收起浮窗」：面板没挂载时说清楚，不静默失败。 */
-function toggleFloatFromMenu(): string {
-  if (panelBridge === null) {
-    return '「网页版对话」面板还没挂载 —— 先进入任意 DSH 会话，再点这里'
-  }
-  return panelBridge.toggleFloat()
-}
-
-/** 二级列表的行：打开浮窗 -> 各平台 -> 各平台下的模型。 */
-function webinMenuRows(): WebinMenuRow[] {
-  const current = readPlatformId()
-  const providers = registryRef.current.all()
-  const rows: WebinMenuRow[] = [{
-    id: 'open',
-    label: '打开网页版对话浮窗',
-    detail: '当前平台：' + (registryRef.current.get(current)?.name ?? current),
-  }]
-  /** 浮窗开关：标签文字跟着当前两态变化。 */
-  const floatMode = readFloatMode()
-  rows.push({
-    id: 'float',
-    label: floatMode === 'float' ? '最小化浮窗' : '还原浮窗',
-    detail: '独立小窗：不遮挡 DSH 输入框，可拖动、可缩放',
-  })
-  const platformGroup = { name: 'webin-platform', label: '网页版对话 · 换平台' }
-  for (const p of providers) {
-    rows.push({
-      id: 'platform:' + p.id,
-      label: p.name,
-      detail: p.id === current ? '当前平台' : p.homeUrl.replace(/^https?:\/\//, '').replace(/\/$/, ''),
-      active: p.id === current,
-      group: platformGroup,
-    })
-  }
-  const modelGroup = { name: 'webin-model', label: '网页版对话 · 换模型' }
-  for (const p of providers) {
-    for (const m of p.models) {
-      rows.push({
-        id: 'model:' + p.id + ':' + m.id,
-        label: p.name + ' · ' + m.name,
-        detail: m.thinking === true ? '深度思考' : '快速',
-        group: modelGroup,
-      })
-    }
-  }
-  return rows
-}
-
-/**
- * 把 DSH 会话的模型切到某个网页版模型。
- *
- * 宿主目录里没有这个模型（用户关着「在模型选择器里显示网页版模型」）时静默跳过：
- * 面板本来就能用，不该因为切不了模型而打断「打开面板」这个主操作。
- */
-async function selectWebinModel(
-  modelDirectories: unknown,
-  session: unknown,
-  platformId: string,
-  modelId: string,
-): Promise<void> {
-  try {
-    const dirs = modelDirectories as {
-      directoryFor?: (sessionId: unknown) => { select?: (selection: unknown) => Promise<{ ok?: boolean; error?: unknown } | undefined> }
-    } | undefined
-    const sessionId = (session as { sessionId?: unknown } | undefined)?.sessionId
-    if (dirs?.directoryFor === undefined || sessionId === undefined) return
-    const directory = dirs.directoryFor(sessionId)
-    if (directory.select === undefined) return
-    const result = await directory.select({ provider: 'webin-' + platformId, model: platformId + ':' + modelId })
-    if (result !== undefined && result.ok !== true) console.warn('[dsh-webin] 切换网页版模型失败', platformId, modelId, result.error)
-  } catch (error) {
-    console.warn('[dsh-webin] 切换网页版模型异常', error)
-  }
-}
-
-/** 「+」菜单里点了一行：切平台 -> 打开浮窗；模型行额外尝试切 DSH 会话模型。 */
-function pickWebinMenuRow(option: { id?: unknown }, session: unknown, modelDirectories: unknown): void {
-  const id = String(option?.id ?? '')
-  if (id === '' || id === 'open') {
-    const err = openPanelFromMenu()
-    if (err !== '') console.warn('[dsh-webin] 打开网页版对话失败', err)
-    return
-  }
-  if (id === 'float') {
-    const err = toggleFloatFromMenu()
-    if (err !== '') console.warn('[dsh-webin] 切换浮窗失败', err)
-    return
-  }
-  const parts = id.split(':')
-  const platformId = parts[1]
-  if (platformId === undefined || platformId === '') return
-  const err = openPanelFromMenu(platformId)
-  if (err !== '') console.warn('[dsh-webin] 打开网页版对话失败', err)
-  if (parts[0] !== 'model') return
-  const modelId = parts.slice(2).join(':')
-  if (modelId === '') return
-  void selectWebinModel(modelDirectories, session, platformId, modelId)
-}
-
-/** cordis 作用域（ctx.inject 的回调参数）：服务由它取。 */
-interface ScopeLike {
-  commandUi?: CommandUiLike
-  get?(name: string): unknown
-}
-
-/** 宿主 commandUi 的最小形状（只用 register，其余字段不碰）。 */
-interface CommandUiLike {
-  register(contribution: Record<string, unknown>): () => void
-}
 
 /** 版本 / 更新检查状态。 */
 interface VersionState {
@@ -5922,12 +5751,6 @@ function goToPlatform(platform: string): void {
 
 export function apply(ctx: {
   effect(cb: () => unknown, label?: string): void
-  /**
-   * cordis 的作用域注入：服务到位后才执行 cb（不是硬依赖，不会把插件卡在 PENDING）。
-   *
-   * 老版本 cordis 没有它时降级为「不注册菜单入口」，其余功能照旧。
-   */
-  inject?(names: string[], cb: (scope: ScopeLike) => unknown): void
   slots: {
     inject(key: string, cb: () => unknown): void
     register(options: Record<string, unknown>, component: unknown): unknown
@@ -5996,59 +5819,4 @@ export function apply(ctx: {
     'dsh-webin: settings page',
   )
 
-  /**
-   * ---- 输入框「+」菜单里的入口：宿主 commandUi 的客户端命令贡献 ----
-   *
-   * 用户：「能移动到这个加号里面吗？能不能加各个模型的选项？」
-   *
-   * 「+」打开的是斜杠命令菜单，宿主用 CommandUiRuntime 把**宿主命令目录 + 客户端贡献**
-   * 合成候选，所以这里注册一条贡献就能出现在那个菜单里，不需要任何 DOM 挂钩。
-   *
-   * 用 popupSelect 而不是 action：点开就是一个二级列表，里面是
-   * 「打开网页版对话」+ 每个平台 + 每个平台下的每个模型（见 webinMenuRows）。
-   *
-   * ⚠️ commandUi 是可选服务：宿主没有它（非 UI 环境 / 版本更旧）时只打日志，
-   * 插件其余功能照旧 —— 面板本身不依赖这个入口。
-   */
-  ctx.effect(() => {
-    /**
-     * ⚠️ 这里**不能**把 commandUi 写进顶层 inject。
-     *
-     * cordis 的 inject 是硬依赖：服务不存在，整根 fiber 停在 PENDING ——
-     * 面板、标签、设置页全都不会出现。而「+」菜单只是一个额外入口，
-     * 丢了它顶多少一个菜单项。所以改成作用域注入 ctx.inject(names, cb)，
-     * 服务到位时才跑 cb，插件其余部分不受影响。
-     */
-    let dispose: (() => void) | undefined
-    ctx.inject(['commandUi'], (scope: ScopeLike) => {
-      const commandUi = scope.commandUi ?? (typeof scope.get === 'function' ? scope.get('commandUi') as CommandUiLike | undefined : undefined)
-      if (commandUi === undefined) {
-        console.warn('[dsh-webin] 宿主没有 commandUi 服务 ⇒ 输入框「+」菜单里不会有网页版对话入口')
-        return
-      }
-      const modelDirectories = typeof scope.get === 'function' ? scope.get('modelDirectories') : undefined
-      dispose = commandUi.register({
-        name: 'webin',
-        label: () => VIEW_NAME,
-        description: () => '打开网页版对话面板，可选平台与模型',
-        available: () => true,
-        ui: {
-          kind: 'popupSelect',
-          searchMode: 'fuzzy-label',
-          searchLabels: () => ({
-            placeholder: '搜索平台或模型',
-            empty: '还没有可用的网页版平台',
-            noResults: '没有匹配的平台或模型',
-          }),
-          options: async () => webinMenuRows(),
-          onSelect: (option: { id?: unknown }, session: unknown) => {
-            pickWebinMenuRow(option, session, modelDirectories)
-          },
-        },
-      })
-    })
-    return () => {
-      if (dispose !== undefined) dispose()
-    }
-  }, 'dsh-webin: composer menu entry')
 }

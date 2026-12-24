@@ -259,44 +259,41 @@ console.log('\n[9] GET /providers 也带 loggedInPlatforms（设置页要用）'
   check('有 loggedInPlatforms', Array.isArray(res.json?.loggedInPlatforms), true)
 }
 
-console.log('\n[10] ⭐ client 侧：入口在输入框「+」菜单里（不再占输入框左侧）')
+console.log('\n[10] ⭐ client 侧：「+」菜单入口已整体移除（v0.3.6），入口只剩浮窗头像与设置页')
 {
   const client = readFileSync(join(ROOT, 'lib', 'client.js'), 'utf8')
+  const source = readFileSync(join(ROOT, 'src', 'client', 'index.ts'), 'utf8')
   /**
-   * m02553：「能移动到这个加号里面吗？能不能加各个模型的选项？」
-   * 「+」打开的就是斜杠命令菜单，宿主用 commandUi 合成候选 ⇒ 注册一条客户端贡献即可。
+   * v0.3.6：用户明确「该插件不再需要从加号入口进入」，commandUi 客户端命令贡献整段撤掉。
+   * 功能并入浮窗（工具条平台下拉）与插件设置页（settings.section）。
    */
-  /**
-   * ⚠️ 产物里保留着源码注释（含 conversation.input.left 这串字），
-   * 所以判据必须看**注册三件套**，不是裸字符串。
-   */
+  /** 旧入口的注册三件套必须全部消失（看产物，不看裸字符串注释）。 */
   check('⭐ 不再 inject conversation.input.left', /inject\("conversation\.input\.left"/.test(client), false)
   check('⭐ 不再 register conversation.input.left', /name:\s*"conversation\.input\.left"/.test(client), false)
   check('⭐ 不再导出 LdwLoginButton', client.includes('LdwLoginButton'), false)
   check('⭐ 不再有「网页版对话未就绪」文案', client.includes('网页版对话未就绪'), false)
-  /** 作用域注入，不是顶层 inject —— 顶层写成硬依赖会把插件卡在 PENDING。 */
-  check('⭐ 作用域注入 commandUi', /inject\(\["commandUi"\]/.test(client), true)
-  check('⭐ 注册命令 webin', /name:\s*"webin"/.test(client), true)
-  check('⭐ 用 popupSelect 弹二级列表', /kind:\s*"popupSelect"/.test(client), true)
-  check('⭐ 模糊搜索平台与模型', /searchMode:\s*"fuzzy-label"/.test(client), true)
-  check('⭐ 行由 webinMenuRows 生成', client.includes('webinMenuRows'), true)
-  check('⭐ 行里有「打开网页版对话」', /打开网页版对话/.test(client), true)
-  check('⭐ 平台行前缀 platform:', client.includes('"platform:" + p.id') || client.includes("'platform:' + p.id"), true)
-  check('⭐ 模型行前缀 model:', client.includes('"model:" + p.id') || client.includes("'model:' + p.id"), true)
-  check('⭐ 面板动作桥 panelBridge', client.includes('panelBridge'), true)
+  /** 「+」菜单贡献的全部痕迹清零。 */
+  check('⭐ 不再作用域注入 commandUi', /commandUi/.test(source), false)
+  check('⭐ 不再注册命令 webin', /name:\s*"webin"/.test(client), false)
+  check('⭐ 不再用 popupSelect', /popupSelect/.test(source), false)
+  check('⭐ 不再有 webinMenuRows / pickWebinMenuRow', /webinMenuRows|pickWebinMenuRow/.test(source), false)
+  check('⭐ 不再有 VIEW_NAME 常量', /VIEW_NAME/.test(source), false)
+  check('⭐ 不再切模型走 modelDirectories', /modelDirectories|selectWebinModel/.test(source), false)
+  /** 设置页入口仍在：settings.section + SETTINGS_NAME。 */
+  check('⭐ 设置页注册仍在', /settings\.section/.test(source) && /SETTINGS_NAME/.test(source), true)
+  /** 面板动作桥保留（设置页「去登录 / 打开」仍要用），但只剩 open。 */
+  check('⭐ 面板动作桥 panelBridge 仍在', client.includes('panelBridge'), true)
   check('⭐ 桥在卸载时摘掉', /panelBridge = null/.test(client), true)
-  check('⭐ 切模型走 modelDirectories', client.includes('modelDirectories'), true)
-  check('⭐ 切模型失败不打断', /切换网页版模型失败/.test(client), true)
+  check('⭐ 桥只剩 open（无 openFloat/toggleFloat/mode）', !/openFloat|toggleFloat|panelBridge\?\.mode|panelBridge\.mode/.test(source), true)
   /**
-   * 命令贡献在插件作用域拿不到组件 state ⇒ 必须靠桥，不能直接 setPlatformId。
-   * 桥（open / openFloat）经组件内的 switchPlatform 改平台；只有 switchPlatform 和面板里的下拉框调用 setPlatformId。
+   * 设置页拿不到组件 state ⇒ 必须靠桥，不能直接 setPlatformId。
+   * 桥 open 经组件内的 switchPlatform 改平台；只有 switchPlatform 和面板里的下拉框调用 setPlatformId。
    */
   check(
     '⭐ 桥里才改 platformId',
     /switchPlatform\(platformId\)/.test(client) && /const switchPlatform = \(id\) => \{\s*setPlatformId\(id\)/.test(client),
     true,
   )
-  check('⭐ 宿主缺 commandUi 时只打日志', /宿主没有 commandUi 服务/.test(client), true)
 }
 
 console.log('\n[10b] ⭐ 设置页有登录按钮（用户要求的入口在这）')
