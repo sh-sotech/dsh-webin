@@ -1776,6 +1776,12 @@ export async function apply(ctx: {
               clientId: c.clientId,
               platform: c.platform,
               ageMs: Date.now() - c.at,
+              /**
+               * ⭐ 客户端「最后活跃」时刻 —— 设置页连接状态卡片按
+               * `Date.now() - lastSeen < 30s` 过滤在线数（client loadConn）。
+               * 之前只给 ageMs 没有 lastSeen，导致「在线客户端」恒为 0。
+               */
+              lastSeen: c.at,
               loggedIn: c.loggedIn,
               hasGuest: c.hasGuest,
               replyCount: c.replyCount,

@@ -296,26 +296,33 @@ console.log('\n[10] ⭐ client 侧：「+」菜单入口已整体移除（v0.3.6
   )
 }
 
-console.log('\n[10b] ⭐ 设置页有登录按钮（用户要求的入口在这）')
+console.log('\n[10b] ⭐ 设置页登录卡片已移除（v0.3.8，判据不实）')
 {
+  /**
+   * ## 用户决定（2026-12-24）
+   *
+   * 设置页「登录」卡片显示「已登录」，但切到该平台时仍需几秒才真正登录 ——
+   * 判据不实，干脆取消该显示。卡片整段删除，`goToPlatform` 一并删除。
+   */
   const client = readFileSync(join(ROOT, 'lib', 'client.js'), 'utf8')
-  /** 设置页从 /providers 读登录态。 */
-  check('⭐ 读 loggedInPlatforms', client.includes('loggedInPlatforms'), true)
-  /** 登录区：一行一个平台，带「去登录」。 */
-  check('⭐ 有「登录」分区标题', /"登录"/.test(client), true)
-  check('⭐ 有「去登录」按钮', client.includes('去登录'), true)
-  check('⭐ 已登录时按钮变「打开浏览器」', client.includes('打开浏览器'), true)
-  check('样式含 .ldw-loginrow', client.includes('.ldw-loginrow'), true)
-  check('样式含 .ldw-loginrow-name', client.includes('.ldw-loginrow-name'), true)
-  /** 说明登录态会持久化（用户最关心重启后还要不要重登）。 */
-  check('⭐ 说明登录态会保存', /重启 DSH 后仍有效/.test(client), true)
-   /** 「去登录」通过面板桥切平台并打开浮窗，不再切换 conversation.view 标签。 */
-   const source = readFileSync(join(ROOT, 'src', 'client', 'index.ts'), 'utf8')
-   check('⭐ 去登录通过面板桥打开对应平台', /panelBridge\?\.open\(platform\)/.test(source), true)
-   check('⭐ 打开登录平台时切到浮窗', /open:\s*\(platformId\?: string\): string => \{\s*if \(platformId !== undefined && platformId !== ''\) switchPlatform\(platformId\)\s*setMode\('float'\)/.test(source), true)
-   check('⭐ 不再依赖标签切换或 tab 选择器', /switchToLdwView|data-conversation-tabs|\[role="tab"\]/.test(source), false)
-  /** 输入框左侧那个按钮已撤掉，套娃判重也就不需要了。 */
-  check('⭐ 不再有套娃判重（入口已撤）', /ldw-entry/.test(client), false)
+  /** 平台卡片仍在读 loggedInPlatforms（状态点要用）。 */
+  check('⭐ 仍读 loggedInPlatforms', client.includes('loggedInPlatforms'), true)
+  /** 登录区整段删除（注释里提到旧功能名是正常的，判据只看字符串字面量）。 */
+  check('⭐ 不再有「✓ 已登录」标签', /✓ 已登录/.test(client), false)
+  check('⭐ 不再有「去登录」按钮', /['"]去登录['"]/.test(client), false)
+  check('⭐ 不再有「打开浏览器」', client.includes('打开浏览器'), false)
+  check('⭐ 不再有「重启 DSH 后仍有效」说明', /重启 DSH 后仍有效/.test(client), false)
+  check('⭐ 登录说明整段删除', client.includes('已登录的平台可以直接用'), false)
+  const source = readFileSync(join(ROOT, 'src', 'client', 'index.ts'), 'utf8')
+  check('⭐ goToPlatform 已删除', /function goToPlatform/.test(source), false)
+  /** 面板动作桥保留（切平台 + 浮窗仍要它）。 */
+  check('⭐ 面板动作桥 panelBridge 仍在', client.includes('panelBridge'), true)
+  check('⭐ 桥里才改 platformId', /switchPlatform\(platformId\)/.test(source) && /const switchPlatform = \(id: string\): void => \{\s*setPlatformId\(id\)/.test(source), true)
+  /** 设置入口改走浮窗工具条「⚙ 设置」。 */
+  check('⭐ 工具条有「⚙ 设置」入口', /webin-gear/.test(source), true)
+  check('⭐ 设置面板覆盖视口渲染 LdwSettings', /webin-settings-overlay/.test(source) && /createElement\(LdwSettings\)/.test(source), true)
+  /** 归档空态说明（只归档经 DSH 发出的轮次）。 */
+  check('⭐ 归档空态有说明', /只记录\*\*经 DSH 发出\*\*/.test(source), true)
 }
 
 console.log('\n[11] client 与 host 用同一套登录判断（不能各写一份）')

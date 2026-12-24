@@ -332,52 +332,35 @@ console.log('\n[3b] 设置页组件内部逻辑（用假 state 跑完整渲染�
   check('⭐ 定期刷新登录态', /setInterval/.test(client), true)
 }
 
-console.log('\n[3c] ⭐⭐ 已登录的平台显示状态标签而不是动作按钮')
+console.log('\n[3c] ⭐⭐ 设置页登录卡片已移除（v0.3.8，判据不实）')
 {
   /**
-   * ## 用户要求（截图里红框标出的地方）
+   * ## 用户决定（2026-12-24）
    *
-   * 「这个地方不要显示『打开浏览器』而是显示『已登录』」
-   *
-   * ## 为什么这个要求是对的
-   *
-   * 登录过之后，「打开浏览器」是个**动作按钮** —— 会让人以为还要做点什么。
-   * 而实际上什么都不用做，模型已经可用了。
-   *
-   * 所以：
-   *   - 未登录 → 主按钮「去登录」（确实需要用户操作）
-   *   - 已登录 → **状态标签**「✓ 已登录」（是状态，不是待办）
-   *   - 已登录 + 想进去看看 → 弱化的**小链接**「打开」（次要入口，不能丢）
-   *
-   * ⚠️ 关键是**别把「打开浏览器」的能力弄丢** ——
-   * 用户有时确实要进去改设置 / 退出登录 / 看页面状态。
-   * 所以它降级成小链接，而不是删掉。
+   * 「设置中的登录状况不真实……干脆取消设置中的相关显示」——
+   * 页面显示平台已登录，切到该平台仍需几秒才真正登录，判据不实。
+   * 登录卡片整段删除（「去登录」/「✓ 已登录」/「打开」小链接/说明文字全部移除）。
    */
   const client = readFileSync(join(ROOT, 'lib', 'client.js'), 'utf8')
 
-  /**
-   * ⚠️ 断言的是**按钮文案**，不是「全文不出现这个词」——
-   * 注释里会提到它（解释为什么改掉），title 提示里也有
-   * （「打开浏览器视图（查看页面状态 / 退出登录）」）。那些都是正常说明文字。
-   *
-   * 真正的判据：**没有哪个字符串字面量正好是「打开浏览器」**。
-   */
-  check('⭐ 不再有「打开浏览器」按钮文案', /'打开浏览器'|"打开浏览器"/.test(client), false)
+  /** 登录区整段删除。 */
+  check('⭐ 不再有「✓ 已登录」标签', /✓ 已登录/.test(client), false)
+  check('⭐ 不再有「去登录」按钮', /['"]去登录['"]/.test(client), false)
+  check('⭐ 说明文字不再区分已登录/未登录', /已登录的平台可以直接用/.test(client), false)
 
-  /** 已登录时是状态标签。 */
-  check('⭐ 已登录显示「✓ 已登录」标签', /✓ 已登录/.test(client), true)
-  check('⭐ 用 ldw-badge-on 样式（与顶部徽章一致）', /ldw-badge-on/.test(client), true)
+  /** 设置入口改到浮窗工具条「⚙ 设置」按钮（v0.3.8）。 */
+  check('⭐ 工具条有「⚙ 设置」入口', /webin-gear/.test(client), true)
+  check('⭐ 设置面板覆盖视口渲染 LdwSettings', /webin-settings-overlay/.test(client) && /createElement\(LdwSettings\)/.test(client), true)
 
-  /** 未登录时仍然是主按钮。 */
-  check('⭐ 未登录仍有「去登录」主按钮', /去登录/.test(client), true)
-  check('⭐ 主按钮只在未登录时用 primary', /ldw-btn primary/.test(client), true)
+  /** 连接状态卡片仍在（v0.3.7 加的），在线数判据靠 host 补的 lastSeen。 */
+  check('⭐ 连接状态卡片仍在', /连接状态/.test(client), true)
+  check('⭐ 客户端按 lastSeen 过滤在线数', /lastSeen/.test(client), true)
 
-  /** 已登录时保留次要入口（能力不能丢）。 */
-  check('⭐ 已登录保留弱化入口', /ldw-linkbtn/.test(client), true)
-  check('⭐ 有 .ldw-linkbtn 样式（像链接而不是按钮）', /\.ldw-linkbtn\{/.test(client), true)
+  /** 归档区仍在，`ldw-linkbtn` 只服务归档的「刷新 / 打开文件」两个链接按钮。 */
+  check('⭐ 归档区有刷新与打开文件', /ldw-linkbtn/.test(client) && /归档文件/.test(client), true)
 
-  /** 说明文字要跟着状态变 —— 已登录时不该再说「点了去登录…」。 */
-  check('⭐ 说明文字区分已登录/未登录', /已登录的平台可以直接用/.test(client), true)
+  /** 归档空态说明仍在。 */
+  check('⭐ 归档空态有说明', /只记录\*\*经 DSH 发出\*\*/.test(client), true)
 }
 
 console.log('\n[4] 设置页样式齐全（否则渲染出来是裸文本）')

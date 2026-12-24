@@ -374,5 +374,13 @@ let chain: Promise<unknown> = Promise.resolve()
 export function archiveTurn(root: string, turn: TurnRecord): Promise<ArchiveResult> {
   const run = chain.then(() => writeTurn(root, turn))
   chain = run.catch(() => undefined)
-  return run
+  return run.then((result) => {
+    /**
+     * 可观察日志：每轮成功落盘打一行（host 子进程 stdout）。
+     * 用户报「归档文件还是空的」时，这一行能直接区分
+     * 「链路没走到归档」与「走到了但写失败/写到了别的目录」。
+     */
+    console.log(`[dsh-webin] 归档写入 ${result.file}（job ${turn.jobId}，平台 ${turn.platform}）`)
+    return result
+  })
 }

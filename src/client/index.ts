@@ -565,6 +565,23 @@ const CSS = `
 /* 头像靠 position:fixed 相对视口定位：.webin-host 及其祖先不能加 transform / filter / contain / perspective，
    否则固定定位会改成相对宿主，最小化时（宿主在 -10000px）头像会跟着跑到屏幕外。verify-float 有断言。 */
 
+/* ── ⚙ 设置面板（工具条按钮打开，覆盖整个视口）────────────────── */
+/* 同一套 fixed + visibility:visible trick：宿主最小化隐藏时这个层照样显示。 */
+.webin-settings-overlay{position:fixed;inset:0;z-index:2147483646;display:flex;align-items:flex-start;
+  justify-content:center;padding:36px 16px;visibility:visible;
+  background:color-mix(in srgb,#000 52%,transparent)}
+.webin-settings-panel{width:min(960px,100%);max-height:calc(100vh - 72px);overflow:auto;
+  border-radius:16px;padding:18px 22px 26px;visibility:visible;
+  background:var(--dsw-alias-bg-layer-2);
+  border:.5px solid var(--dsw-alias-border-l2);
+  box-shadow:0 24px 64px color-mix(in srgb,#000 40%,transparent)}
+.webin-settings-head{display:flex;align-items:center;justify-content:space-between;gap:12px;
+  margin-bottom:14px;position:sticky;top:-18px;padding:10px 0 12px;
+  background:var(--dsw-alias-bg-layer-2);z-index:1}
+.webin-settings-title{font:var(--dsw-font-sans-14);font-weight:640;color:var(--dsw-alias-label-primary)}
+/* 齿轮按钮与工具条其它按钮同款，只加个字形强调 */
+.webin-gear{font-weight:600}
+
 /* ══════════════════════════════════════════════════════════════════════
    LDW 设置页 · 视觉系统
    ──────────────────────────────────────────────────────────────────────
@@ -1248,6 +1265,12 @@ export function LdwHost(): unknown {
    * 两种模式下 webview 的挂载节点不动。
    */
   const [mode, setMode] = useState<WindowMode>(() => readFloatMode())
+  /**
+   * ⚙ 设置面板开关 —— 工具条「设置」按钮打开的覆盖视口面板
+   * （DSH 没有「打开设置页」的 API，插件自包含：复用 settings.section
+   * 的同一个 `LdwSettings` 组件渲染在里面）。
+   */
+  const [settingsOpen, setSettingsOpen] = useState(false)
   /** 视口尺寸：浮窗矩形按它收边，窗口缩放时重新量。 */
   const [viewport, setViewport] = useState<Viewport>(() => readViewport())
   /** 浮窗矩形（视口坐标）。 */
@@ -4502,6 +4525,20 @@ const EARLY_GIVE_UP_MS = 120_000
           },
           '移动',
         ),
+        /**
+         * ⚙ 设置入口 —— DSH 没有「打开设置页」的 API（插件只能挂 slot），
+         * 所以自包含：打开覆盖整个视口的设置面板，里面渲染同一个 LdwSettings。
+         */
+        createElement(
+          'button',
+          {
+            className: 'webin-act webin-gear',
+            key: 'set',
+            title: '打开网页版对话设置',
+            onClick: () => setSettingsOpen(true),
+          },
+          '⚙ 设置',
+        ),
       ]),
       // webview 的挂载容器：React 只渲染这个空 div，guest 由 effect 里 appendChild 放进来。
       // ⚠️ 必须始终存在于树里（即使还没 ready）—— 容器一旦被 React 卸载重建，
@@ -4572,6 +4609,46 @@ const EARLY_GIVE_UP_MS = 120_000
         },
         provider.name.slice(0, 1),
       ),
+      /**
+       * ⚙ 设置面板（覆盖整个视口）。
+       *
+       * 与头像同一套 trick：宿主最小化时整个根节点 `visibility:hidden`
+       * 且挪到 -10000px，但这个层自己声明 `visibility:visible` +
+       * `position:fixed`（相对视口，不受宿主位置影响），照样能显示。
+       * 层级压过浮窗与 webview，点背景或「关闭」收起。
+       */
+      settingsOpen
+        ? createElement(
+            'div',
+            {
+              className: 'webin-settings-overlay',
+              key: 'settings',
+              onClick: (e: { target: unknown; currentTarget: unknown }) => {
+                if (e.target !== e.currentTarget) return
+                setSettingsOpen(false)
+              },
+            },
+            createElement(
+              'div',
+              { className: 'webin-settings-panel' },
+              createElement(
+                'div',
+                { className: 'webin-settings-head' },
+                createElement('span', { className: 'webin-settings-title' }, '网页版对话 · 设置'),
+                createElement(
+                  'button',
+                  {
+                    type: 'button',
+                    className: 'webin-act',
+                    onClick: () => setSettingsOpen(false),
+                  },
+                  '关闭',
+                ),
+              ),
+              createElement(LdwSettings),
+            ),
+          )
+        : null,
     ],
   )
 }
@@ -5551,7 +5628,7 @@ export function LdwSettings(): unknown {
         createElement(
           'span',
           { className: 'ldw-sec-hint' },
-          '点「去登录」会在浮窗里打开对应平台网页',
+          '点「打开」会在浮窗里打开对应平台网页',
         ),
       ),
       cards.length > 0
@@ -5573,101 +5650,6 @@ export function LdwSettings(): unknown {
             ),
           )
         : null,
-    ),
-
-    /* ── 登录（用户要求的「设置页面加个登录按钮」）─────────────────── */
-    createElement(
-      'section',
-      { className: 'ldw-sec' },
-      createElement(
-        'div',
-        { className: 'ldw-sechead' },
-        createElement('span', { className: 'ldw-sec-title' }, '登录'),
-        createElement('span', { className: 'ldw-sec-hint' }, '未登录的平台不会出现在模型选择器里'),
-      ),
-      createElement(
-        'div',
-        { className: 'ldw-panel' },
-        /**
-         * 每个平台一行：状态 + 「去登录」。
-         *
-         * 「去登录」= 打开浮窗并切换到对应平台。登录要在真实页面上输账号密码。
-         */
-        ...state.providers.map((p) => {
-          const isLogged = state.loggedInPlatforms.includes(p.id)
-          const online = state.clients.some((c) => c.platform === p.id)
-          return createElement(
-            'div',
-            { key: p.id, className: 'ldw-loginrow' },
-            createElement('span', { className: `ldw-dot ${isLogged ? 'ok' : online ? 'warn' : ''}`.trim() }),
-            createElement('span', { className: 'ldw-loginrow-name' }, p.name),
-            createElement(
-              'span',
-              { className: 'ldw-note' },
-              isLogged
-                ? online
-                  ? '已登录，浏览器在线'
-                  : '已登录（浏览器未打开）'
-                : online
-                  ? '未登录 —— 浏览器已打开，去页面里登录'
-                  : '未登录',
-            ),
-            /**
-             * ## 已登录时**不显示按钮**，只显示状态标签
-             *
-             * 用户要求：「这个地方不要显示『打开浏览器』而是显示『已登录』」。
-             *
-             * 理由很实在：登录过之后，「打开浏览器」这个**动作按钮**会让人
-             * 以为还要做点什么 —— 而实际上什么都不用做，模型已经可用了。
-             * 显示成状态标签（带 ✓）才是准确的信息。
-             *
-             * ⚠️ 但也不能把「打开浏览器」这个能力弄丢：
-             * 用户有时**确实**想进去看看（改设置、退出登录、看看页面状态）。
-             * 所以已登录时给一个**弱化的小链接**（`ldw-linkbtn`），
-             * 而不是显眼的主按钮 —— 视觉上它是「次要入口」而不是「待办事项」。
-             */
-            createElement(
-              'span',
-              { className: 'ldw-actions', style: { marginLeft: 'auto' } },
-              isLogged
-                ? createElement(
-                    'span',
-                    { className: 'ldw-badge-on', title: '模型已可用，无需其他操作' },
-                    '✓ 已登录',
-                  )
-                : createElement(
-                    'button',
-                    {
-                      type: 'button',
-                      className: 'ldw-btn primary',
-                      onClick: () => goToPlatform(p.id),
-                    },
-                    '去登录',
-                  ),
-              /** 已登录时保留一个次要入口（想进去看看 / 退出登录时用）。 */
-              isLogged
-                ? createElement(
-                    'button',
-                    {
-                      type: 'button',
-                      className: 'ldw-linkbtn',
-                      title: '打开浏览器视图（查看页面状态 / 退出登录）',
-                      onClick: () => goToPlatform(p.id),
-                    },
-                    '打开',
-                  )
-                : null,
-            ),
-          )
-        }),
-        createElement(
-          'p',
-          { className: 'ldw-note' },
-          state.loggedInPlatforms.length > 0
-            ? '已登录的平台可以直接用 —— 不需要再点任何按钮。需要查看页面状态或退出登录时，点「打开」。'
-            : '点了「去登录」会在浮窗里打开对应平台网页 —— 在那里完成网页版登录。登录态会自动保存，重启 DSH 后仍有效。',
-        ),
-      ),
     ),
 
     /* ── 插件配置（默认折叠，避免一屏全是数字）───────────────────── */
@@ -5792,7 +5774,16 @@ export function LdwSettings(): unknown {
         arch === null || arch.loading
           ? createElement('p', { className: 'ldw-note' }, '正在读取归档列表…')
           : arch.items.length === 0
-            ? createElement('p', { className: 'ldw-note' }, '暂无归档文件（归档未开启或还没有成功轮次）。')
+            ? createElement(
+                'div',
+                { className: 'ldw-note' },
+                '暂无归档文件。',
+                createElement(
+                  'p',
+                  { className: 'ldw-note' },
+                  '归档只记录**经 DSH 发出**的轮次（在浮窗里由插件派发给网页的对话）；在网页里直接打字发送的消息不归档。归档开关未开启、或还没有成功轮次时目录也是空的。',
+                ),
+              )
             : createElement(
                 'div',
                 { style: { display: 'flex', flexDirection: 'column', gap: 4 } },
@@ -5857,12 +5848,6 @@ function row(label: string, value: string): unknown {
     createElement('span', { className: 'ldw-set-label' }, label),
     createElement('span', { className: 'ldw-set-value' }, value),
   )
-}
-
-/** 设置页里「去登录」直接切换平台并打开浮窗。 */
-function goToPlatform(platform: string): void {
-  const result = panelBridge?.open(platform) ?? '浮窗尚未挂载，请稍后重试'
-  if (result !== '') console.warn(`[dsh-webin] 打开 ${platform} 浮窗失败：${result}`)
 }
 
 export function apply(ctx: {
