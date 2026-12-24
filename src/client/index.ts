@@ -5756,7 +5756,7 @@ export function LdwSettings(): unknown {
         createElement(
           'span',
           { className: 'ldw-sec-hint' },
-          arch !== null && arch.dir !== '' ? arch.dir : '查看 / 打开归档 Markdown',
+          arch !== null && arch.dir !== '' ? arch.dir : '归档 Markdown 在前，jsonl 为结构化副本',
         ),
         createElement(
           'button',
@@ -5787,26 +5787,35 @@ export function LdwSettings(): unknown {
             : createElement(
                 'div',
                 { style: { display: 'flex', flexDirection: 'column', gap: 4 } },
-                ...arch.items.map((it) =>
-                  createElement(
-                    'div',
-                    { key: it.name, className: 'ldw-loginrow' },
-                    createElement(
-                      'button',
-                      {
-                        type: 'button',
-                        className: 'ldw-linkbtn',
-                        onClick: () => void openArchiveFile(it.name),
-                      },
-                      it.name,
-                    ),
-                    createElement(
-                      'span',
-                      { className: 'ldw-note' },
-                      `${Math.max(1, Math.round(it.size / 1024))} KB · ${new Date(it.mtime).toLocaleString()}`,
-                    ),
-                  ),
-                ),
+                ...[...arch.items]
+                  .sort((a, b) => {
+                    const aExt = a.name.endsWith('.md') ? 0 : a.name.endsWith('.jsonl') ? 1 : 2
+                    const bExt = b.name.endsWith('.md') ? 0 : b.name.endsWith('.jsonl') ? 1 : 2
+                    return aExt - bExt
+                  })
+                  .map((it) => {
+                    const isJsonl = it.name.endsWith('.jsonl')
+                    const isIndex = it.name.endsWith('_index.json')
+                    const label = it.name + (isJsonl ? '（结构化副本，机器读）' : isIndex ? '（索引，自动生成）' : '')
+                    return createElement(
+                      'div',
+                      { key: it.name, className: 'ldw-loginrow' },
+                      createElement(
+                        'button',
+                        {
+                          type: 'button',
+                          className: 'ldw-linkbtn',
+                          onClick: () => void openArchiveFile(it.name),
+                        },
+                        label,
+                      ),
+                      createElement(
+                        'span',
+                        { className: 'ldw-note' },
+                        `${Math.max(1, Math.round(it.size / 1024))} KB · ${new Date(it.mtime).toLocaleString()}`,
+                      ),
+                    )
+                  }),
               ),
         arch !== null && arch.note !== ''
           ? createElement('p', { className: 'ldw-note' }, arch.note)
