@@ -98,21 +98,6 @@ export interface WebinConfig {
   /** 登录态快照保存间隔（毫秒）。 */
   snapshotIntervalMs: number
 
-  /**
-   * 切走后是否隐藏标签栏里的「网页版对话」标签。
-   *
-   * ## ⚠️ 默认 **false**（一直显示）—— 修的是用户实际抱怨
-   *
-   * 老实现无条件给非激活标签加 `display:none`，结果用户切回「对话」后
-   * **再也找不到「网页版对话」标签**（用户原话：「切换到对话后，那个网页版
-   * 对话就看不到了」）。他得知道去输入框左边的「+」菜单里找才能回来 ——
-   * 这是隐藏的交互，不该是默认行为。
-   *
-   * 打开它 = 恢复「平时收起、用 + 菜单呼出」的老行为（当初是应另一条需求
-   * 「标签栏别多一个常驻标签」加的）。
-   */
-  hideInactiveTab: boolean
-
   // ---- 诊断 ----
   /** 是否输出详细日志（派发/游标/解析细节）。 */
   verboseLog: boolean
@@ -202,12 +187,6 @@ export const DEFAULT_CONFIG: WebinConfig = {
    */
   exposeModelsInPicker: false,
   snapshotIntervalMs: 30_000,
-  /**
-   * ⚠️ 默认**不隐藏** —— 见 `WebinConfig.hideInactiveTab` 的注释：
-   * 隐藏后用户切回「对话」就找不到入口了（用户实测反馈）。
-   */
-  hideInactiveTab: false,
-
   verboseLog: false,
   /** 默认关：见 `WebinConfig.archiveEnabled`。 */
   archiveEnabled: false,
@@ -332,7 +311,6 @@ export function describeConfig(config: WebinConfig): string {
     `超时 ${Math.round(config.replyTimeoutMs / 1000)}s`,
     config.enableTools ? '工具 开' : '工具 关',
     config.exposeModelsInPicker ? '选择器 列模型' : '选择器 只开面板',
-    config.hideInactiveTab ? '标签 切走隐藏' : '标签 常显',
     config.archiveEnabled ? '归档 开' : '归档 关',
   ]
   return parts.join('，')

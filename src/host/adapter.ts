@@ -1152,8 +1152,8 @@ export function createAdapter(deps: AdapterDeps) {
          *
          *   A. 宿主根本没有桌面浏览器通道（非官方 Desktop）
          *      ⇒ 等多久都不会有人来领活。必须直接说清楚，
-         *        否则用户会去反复切标签、重登录，白折腾。
-         *   B. 面板没开 / 被切走 / 未登录 ⇒ 原文案（可操作）。
+         *        否则用户会反复重登录，白折腾。
+         *   B. 面板未挂载 / 未登录 ⇒ 原文案（可操作）。
          *
          * 判据取自面板主动上报的能力字段（无桥时会先发一次心跳）。
          */
@@ -1167,12 +1167,12 @@ export function createAdapter(deps: AdapterDeps) {
             ? '当前宿主没有桌面浏览器通道 —— 网页版对话只能在带 Electron 通道的官方 Desktop 版 DSH 里使用。\n' +
               '现在这个环境（例如 DSH-X 启动器 + 浏览器 Web GUI、或第三方 Electron 壳）\n' +
               '不会提供 globalThis.dshDesktop，因此面板拿不到浏览器。\n' +
-              '这不是“标签没打开”，切标签或重登录都不会好。\n' +
+              '这不是“浮窗没打开”，切换界面或重登录都不会好。\n' +
               '解法：换用官方 Desktop 版 DSH（它会注入该通道）。'
-            : '「网页版对话」面板没连上 —— 没有任何客户端领取这个任务（' +
+            : '网页版浮窗面板没连上 —— 没有任何客户端领取这个任务（' +
               `${Math.round(claimGraceMs / 1000)}s 内无人领取）。\n` +
-              '原因通常是：「网页版对话」标签没打开、面板被切走卸载了、或页面还没登录。\n' +
-              '请切到「网页版对话」标签并确认显示「真实浏览器已就绪」。',
+              '原因通常是：浮窗尚未挂载，或页面还没登录。\n' +
+              '请从输入框旁「+」菜单打开网页版对话浮窗，并确认显示「真实浏览器已就绪」。',
         )
       }
 
@@ -1180,7 +1180,7 @@ export function createAdapter(deps: AdapterDeps) {
         queue.settle(job.id, { error: '等待网页回复超时' })
         throw new Error(
           '等待网页回复超时。可能原因：页面结构变了 / 未登录 / 网页版没吐回复。' +
-            '请打开「网页版对话」标签查看页面状态。',
+            '请打开网页版浮窗查看页面状态。',
         )
       }
       await new Promise((r) => setTimeout(r, pollMs))
@@ -1274,7 +1274,7 @@ export function createAdapter(deps: AdapterDeps) {
             code: 'WEBIN_NOT_LOGGED_IN',
             message:
               `平台「${provider.name}」还没有登录，无法使用它的模型。\n` +
-              '请点输入框左边的「网页版对话」按钮（或切到该标签），' +
+              '请点输入框旁「+」菜单里的「打开网页版对话浮窗」，' +
               `在打开的浏览器里登录 ${provider.homeUrl} 后重试。`,
           },
         },

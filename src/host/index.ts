@@ -952,7 +952,7 @@ export async function apply(ctx: {
         if (known === undefined) {
           sendJson(res, 409, {
             ok: false,
-            reason: '还不知道该平台的 partition —— 请先打开「网页版对话」标签让它上报',
+            reason: '还不知道该平台的 partition —— 请先从「+」菜单打开网页版浮窗让它上报',
           })
           return
         }

@@ -21,7 +21,7 @@
 | 原始项目 / 作者 | `cv-superding/dsh-webin` / moChen（v0.2.25 = `dfa5262`）|
 | 前任派生 | `biezhixiwodainiwanzhangba/dsh-webin`（v0.3.0）|
 | 本仓库 | `https://github.com/sh-sotech/dsh-webin` |
-| 当前版本 | **v0.3.2**（2026-12-23，见 [CHANGELOG.md](CHANGELOG.md)）|
+| 当前版本 | **v0.3.3**（2026-12-24，见 [CHANGELOG.md](CHANGELOG.md)）|
 | 本地项目路径 | `F:\AgentWorkspace\_projects\20261223_dsh_webin` |
 | 许可证 | Apache-2.0，修改说明见 [NOTICE](NOTICE)，改动清单见 [CHANGELOG.md](CHANGELOG.md) |
 
@@ -79,8 +79,8 @@ const bridge = carrier.browser                // acquire / release
 | 第三方 Electron 壳（未补桥） | ❌ | 默认没有桥 |
 | 自建 Electron 壳（已补 `webviewTag` + preload 注入） | ✅ | 参见下方“没有官方 Desktop 时” |
 
-**在无桥宿主上的行为**：插件**仍然能安装并加载**，LDW 标签页也能打开站点页面，
-但“让模型代聊”这条链路不可用。现在它会**明确告诉你原因**（而不是误导成“标签没打开”），
+**在无桥宿主上的行为**：插件**仍然能安装并加载**，面板也能打开站点页面，
+但“让模型代聊”这条链路不可用。现在它会**明确告诉你原因**（而不是误导成“面板没打开”），
 并在 `/status` 的 `hostCapability` 字段里报 `no-desktop-bridge`。
 
 ```powershell
@@ -104,8 +104,8 @@ dsh plugin --profile desktop add dsh-webin
 > 官方 DSH Desktop 用的就是这个保留名；用 `dsh web` 的人则是 `web`。
 > 装错 profile 的典型症状就是“插件看不见”。
 
-装完**重启 DSH**（host 半没有热重载）。然后在对话区会出现 **网页版对话** 标签，
-点开就是真实网页版（DeepSeek / 豆包 / 元宝 / Kimi / 通义…），可以直接在里面聊。
+装完**重启 DSH**（host 半没有热重载）。「+」菜单中打开浮窗，
+即可使用真实网页版（DeepSeek / 豆包 / 元宝 / Kimi / 通义…）。
 
 > **模型选择器里默认不出现任何 LDW 条目**（`exposeModelsInPicker: false`）。
 > 这是有意为之：这个插件的主用途是「在 DSH 里开一个别家 AI 的网页对话窗口」，
@@ -161,7 +161,7 @@ dsh plugin --profile desktop add dsh-webin
 > 每个数值都有边界。填超界会**回退默认并告诉你哪项被修正** —— 不会静默生效，
 > 也不会把「发送间隔填 0」（= 秒发 = 必封）这种值存进去。
 >
-> 登录状态显示「浏览器未打开」是正常的 —— 切到 LDW 标签就会变「已登录，浏览器在线」。
+> 登录状态显示「浏览器未打开」是正常的 —— 在设置页点「打开」或「去登录」，即可在浮窗里打开对应平台网页。
 > 插件只在浏览器真的活着时才知道登录态，不猜。
 
 ## 对话归档
@@ -191,38 +191,26 @@ dsh plugin --profile desktop add dsh-webin
 
 ## 浮窗
 
-除了标签页，面板还能以**独立浮窗**的形式打开：不遮挡 DSH 的输入框、不加遮罩、不锁焦点，
-可以拖动、缩放、最小化。默认仍是标签页，浮窗是额外提供的入口。
+面板以**独立浮窗**的形式打开：不遮挡 DSH 的输入框、不加遮罩、不锁焦点，
+可以拖动、缩放、最小化。启动后默认显示浮窗。
 
 | 入口 | 做法 |
 |---|---|
-| 打开 | 输入框旁「+」菜单里的「打开浮窗」；或网页版对话标签页工具条上的「浮窗」按钮 |
-| 切回标签页 | 浮窗标题栏的「回到标签」；或「+」菜单里的「收起浮窗（回到标签页）」 |
-| 最小化 | 浮窗标题栏的「最小化」—— 缩成右下角一个圆形三态按钮，点它循环切换；顺序固定为「最小化 → 浮窗 → 标签页 → 最小化」 |
+| 打开 / 还原 | 输入框旁「+」菜单里的「打开浮窗 / 还原浮窗」；工具条上的平台下拉可切换平台 |
+| 最小化 / 还原 | 标题栏「最小化」或右下角浮动头像切换；只在「浮窗 ↔ 最小化」两态间循环 |
 
-浮窗里是**完整的那张网页**：和标签页里是同一个 webview、同一套布局（工具条 + 网页），网页占满整个浮窗宽度。
+浮窗里是完整网页（工具条 + 网页），网页占满整个浮窗宽度。
 默认尺寸为视口的 80% × 82%（最大 1280 × 860），最小 480 × 320，位置偏右下；拖动、缩放后记住。
 
 | 入口 | 做法 |
 |---|---|
-| 看会话列表 | 浮窗标题栏的「会话」按钮。会话列表从右侧**盖在网页上**展开（约 260px 宽；网页宽度不变，只是右边被遮住一截）；再点一次，或点抽屉里的「收起」。默认收起，展开状态会记住 |
 | 切换平台 | 浮窗里没有单独的平台栏：用工具条上的平台下拉切换，登录态看工具条上的徽标 |
-
-右侧抽屉分成两组：
-
-- **网页会话**：打开抽屉或点「刷新」时，在当前 webview 中提取网页侧栏指向 `/chat/<id>` 等会话地址的链接；豆包、元宝、Kimi、通义千问、ChatGLM 等按各平台地址规则去重，标题取链接文本，没有可靠时间就不显示时间。点条目会用 `loadURL` 跳到该网页会话。
-- **DSH 路由会话**：读 `~/.dsh/webin/sessions/<平台>.json`；会话键、最后使用时间、已发消息数、网页对话地址；每条可以写一句**备注**（最多 200 字，回车或点别处保存）。
-
-网页会话抽取不到时明确显示加载中、空态或失败提示，不编造会话。候选链接诊断只导出脱敏的路径与标题摘要，不写用户正文或凭据。
 
 说明：
 
-- 窗口模式、位置、会话抽屉是否展开只记在本机浏览器存储里（`dsh-webin.float.mode`、`dsh-webin.float.rect.v2`、`dsh-webin.float.drawer`），不写配置文件。
-  位置换了新键：第一版按窄三栏存下的位置不再沿用，升级后第一次打开浮窗用新的默认尺寸。
-- 最小化只是隐藏，webview 不卸载；从浮窗切回标签页时也不重载网页。
-- 在浮窗打开的状态下点回 DSH 的网页版对话标签，会自动回到标签页模式。
-- 三态循环的浮动按钮在最小化时显示平台头像；浮窗与标签页态沿用相同圆形外观。中间态切换不会卸载或重载当前 webview。
-- 备注保存在会话文件里（`sessions.<会话键>.note`），由 host 写入；清空输入框后保存即删除备注。
+- 窗口模式与位置记在本机浏览器存储里（`dsh-webin.float.mode`、`dsh-webin.float.rect`），不写配置文件。
+- 最小化只是隐藏，webview 不卸载；右下角头像有绿色描边，提示可点击还原。
+- **会话隔离暂时回退为按平台派发**：移除 `conversation.view` 标签注册后，client 没有 DSH 会话 id，host 按平台兼容派发；同平台多个会话暂不保证隔离。
 
 ## 状态
 
@@ -682,7 +670,7 @@ harness 类工具在进入项目时会注入 6 类内容。逐条核对 DSH 已�
 
 | 阶段 | 内容 | 状态 |
 |---|---|---|
-| **P0** | 红框位置注册「LDW」标签 | ✅ 已完成 |
+| **P0** | `shell.overlay` 常驻浮窗宿主 | ✅ 已完成 |
 | **P1** | LDW 面板内挂真实 Chromium guest + 加载 DeepSeek 网页版 + UA 洗白 + 登录态探测 | ✅ 已完成（实测可登录，无「环境异常」） |
 | **P2** | 注入 hook 观察页面自己的 SSE | ✅ 已完成（**辅助路径** —— 见上文「为什么读 DOM 而不是拦 SSE」） |
 | **P3** | 注册 `deepseek-webin` provider，网页回复 → StreamChunk → 进「对话」 | ✅ 已完成 |
@@ -994,44 +982,27 @@ npm run probe:chain  # 全链路真实验证（会消耗一次网页版额度）
 │  ① 常驻宿主  shell.overlay  id='ldw-host'   ← root scope，永不卸载    │
 │     └─ acquire(workspace) → <webview src="about:blank#<lease>">      │
 │          → 真 Chromium guest → loadURL(chat.deepseek.com)            │
-│                                                                      │
-│  ② 占位符    conversation.view  id='ldw' order=20  ← 用户要的红框位置 │
-│     └─ 只量自己的 rect 并广播（不含 webview）                         │
-│                                                                      │
-│  ① position:fixed 贴到 ② 的 rect 上；② 卸载时 rect=null → ① 移出视口  │
+│     └─ 同一个 DOM 宿主只改 style，实现「浮窗 ↔ 最小化」两态            │
+│  ② 浮动头像固定在视口右下角；最小化时绿色描边，点击还原浮窗            │
 └──────────────────────────────────────────────────────────────────────┘
 ```
 
-### 为什么拆成「常驻宿主 + 占位符」两半
+### 常驻宿主与浮窗两态
 
-**因为 `conversation.view` 切标签会卸载组件。** 四环证据：
-
-| # | 证据 | 位置 |
-|---|---|---|
-| A | `conversation.view` 声明为 `kind: 'list'` | `ui-conversation/lib/client.js:18209` |
-| B | 渲染点传 `{ only: viewId }` | `ui-conversation/lib/client.js:16412-16421` |
-| C | renderer 对 `only` 是 **filter + 单元素 map**，不是 CSS 隐藏 | `ui-renderer/lib/client.js:1193-1196` |
-| D | 全部 client bundle 里 `keepAlive` / `Offscreen` **零命中** | — |
-
-React 语义下，兄弟元素 key 从 `e<chat>` 变成 `e<ldw>` ⇒ 旧子树整体卸载。
-若把 `<webview>` 直接放里面，用户一切到「对话」看回答，guest 就被销毁、
-lease 被释放、轮询全停 —— **生成中的回答直接中断**。这正是「把 LDW 当模型用」的核心场景。
-
-`shell.overlay` 则是 `kind: 'list'` + `scope: 'root'`，渲染点
-`renderSlot('shell.overlay', {})` **不传 `only`** ⇒ 全部注册项常驻
-（`ui-layout/lib/client.js:312,617`）。官方 `ui-chat` 的额度浮层就是这么挂的
-（`ui-chat/lib/client.js:12473`）。
+当前只注册 `shell.overlay`（root scope）的 `ldw-host`，不再注册 `conversation.view`，
+也没有会话抽屉或标签切换。浮窗和最小化共用同一个宿主与 webview guest，切换只更新样式，
+避免卸载 guest 导致页面重载或正在生成的回复中断。
 
 ⚠️ **宿主容器绝不重新挂载**：Electron 的 `<webview>` 一旦从 DOM 移除再插回，
 guest 会重新加载。所以宿主**只改坐标**（`left/top/width/height` + `visibility`），
 DOM 节点自始至终不动。切走时也不用 `display:none`（会让 webview 停止布局），
 而是移出视口 + `visibility:hidden`。
 
-运行时可用 `cordis_inspect_query`（client / Slots / listSubTree）确认两个挂载点：
+运行时可用 `cordis_inspect_query`（client / Slots / listSubTree）确认常驻宿主：
 
 ```
 shell.overlay     → occupants 含 { id: "ldw-host", order: 20, active: true }
-conversation.view → occupants 含 { id: "ldw", order: 20, active: true }
+conversation.view → 不应有 dsh-webin 注册项
 ```
 
 ### 为什么必须走 webview，不能自己开窗
@@ -1128,14 +1099,14 @@ Invoke-WebRequest "http://127.0.0.1:19387/dsh-webin/api/status" -Headers $h -Use
 Invoke-WebRequest "http://127.0.0.1:19387/dsh-webin/api/job/next" -Headers $h -UseBasicParsing
 ```
 
-3. 切到 LDW 标签，点面板上的**「诊断」**按钮 —— 会 dump 页面输入框与按钮结构。
+3. 打开网页版浮窗，点工具条上的**「诊断」**按钮 —— 会 dump 页面输入框与按钮结构。
 
 ### 挂载点自证
 
 ```js
 // cordis_inspect_query: platform=client, provider=Slots, method=listSubTree
 { "root": "shell.overlay" }      // 应含 { id: "ldw-host", order: 20, active: true }
-{ "root": "conversation.view" }  // 应含 { id: "ldw", order: 20, active: true }
+{ "root": "conversation.view" }  // 不应含 dsh-webin 的注册项
 ```
 
 ---

@@ -199,12 +199,12 @@ console.log('\n[5] 恢复默认 ⇒ 仍是关（不会被旧配置文件带回�
   check('⭐ 恢复默认后清单为空', (await adapter.listModels('webin-deepseek')).length, 0)
 }
 
-console.log('\n[6] 面板不受影响：webview 注册仍指向 platform 路由')
+console.log('\n[6] 面板不受影响：shell.overlay 浮窗宿主持久存在')
 {
-  check('客户端仍只渲染 LDW 标签', /conversation\.view/.test(clientSrc))
+  check('客户端没有 conversation.view 标签注册', !clientSrc.includes("slots.inject('conversation.view'"))
   check(
-    '面板注册不受影响（conversation.view / shell.overlay 仍在）',
-    clientSrc.includes('conversation.view') && clientSrc.includes('shell.overlay'),
+    '浮窗仍注册在 shell.overlay',
+    clientSrc.includes('shell.overlay') && clientSrc.includes("id: 'ldw-host'"),
   )
 }
 

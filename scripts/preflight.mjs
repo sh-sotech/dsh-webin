@@ -169,8 +169,8 @@ console.log('\n[8] client 半产物')
 if (existsSync(libClient)) {
   const src = readFileSync(libClient, 'utf8')
   check('带 ModuleLoader banner', src.includes('window.__ModuleLoader__.load'))
-  check('注册 shell.overlay（常驻宿主）', src.includes('shell.overlay'))
-  check('注册 conversation.view（占位符）', src.includes('conversation.view'))
+  check('注册 shell.overlay（常驻浮窗宿主）', src.includes('shell.overlay'))
+  check('未注册 conversation.view 标签', !src.includes("slots.inject('conversation.view'"))
 
   /**
    * ## ⭐⭐⭐ 产物语法完整性 —— 半截产物会让 DSH 崩溃（实测踩过）

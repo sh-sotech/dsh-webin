@@ -20,18 +20,15 @@ const checks = [
   ['ModuleLoader banner', src.includes('window.__ModuleLoader__.load')],
   ['plugin id = dsh-webin', src.includes('"dsh-webin"')],
 
-  // ---- 挂载点：必须是「常驻宿主 + 占位符」两半 ----
-  ['注册 conversation.view（占位符）', src.includes('conversation.view')],
+  // ---- 常驻浮窗宿主（无标签挂载） ----
+  ['未注册 conversation.view', !src.includes("slots.inject('conversation.view'")],
   ['注册 shell.overlay（常驻宿主）', src.includes('shell.overlay')],
   ['宿主 id = ldw-host', src.includes('ldw-host')],
-  ['view id = ldw', src.includes('"ldw"')],
-  ['标签名是中文「网页版对话」', src.includes("label: () => VIEW_NAME")],
   ['order = 20', /order:\s*20/.test(src)],
-  ['占位符组件存在', src.includes('webin-placeholder')],
+  ['默认浮窗与最小化两态', /react\.useState\)\(\(\) => readFloatMode\(\)\)/.test(src) && src.includes('setMode("minimized")')],
   ['宿主组件存在', src.includes('webin-host')],
-  ['矩形广播通道存在', src.includes('publishRect') || src.includes('subscribeRect')],
-  ['切走时矩形置 null（宿主移出视口）', /publishRect\(null\)/.test(src)],
   ['宿主不重建 DOM（只改 style）', src.includes('visibility')],
+  ['最小化头像使用绿色边框', src.includes('.webin-avatar.webin-avatar-minimized{border:2px solid var(--dsw-alias-state-success-primary)}')],
 
   // ---- guest 通道 ----
   ['about:blank# 前缀', src.includes('about:blank#')],

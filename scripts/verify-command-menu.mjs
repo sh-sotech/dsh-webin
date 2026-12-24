@@ -141,7 +141,7 @@ check('失败原因打出来（不静默）', openFrom.includes('console.warn'),
 const hostBridge = src.slice(src.indexOf('panelBridge = {'), src.indexOf('panelBridge = {') + 600);
 check('桥里切平台', hostBridge.includes('setPlatformId(platformId)'), true);
 check('桥里清掉上一轮状态', hostBridge.includes("setStatus('正在切换平台…')"), true);
-check('桥里呼出标签', hostBridge.includes('return openWebinTab()'), true);
+check('桥里默认切到浮窗', hostBridge.includes("setMode('float')"), true);
 check('卸载时摘桥', /panelBridge = null/.test(src), true);
 
 console.log('\n[6] 输入框左侧的旧按钮已撤掉');

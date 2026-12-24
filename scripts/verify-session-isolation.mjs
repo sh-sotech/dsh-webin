@@ -49,19 +49,12 @@ const check = function (name, actual, expected) {
   }
 }
 
-console.log('=== 会话隔离（「所有窗口都生效」）===\n')
+console.log('=== 会话派发：无标签挂载时按平台兼容回退 ===\n')
 
-console.log('[1] ⭐⭐ 事实核对：sessionId 从哪来（不能猜）')
+console.log('[1] 本次移除标签后暂不获取 sessionId')
 {
-  /**
-   * 这两个断言记录的是 **Slots Inspect 查到的官方契约** ——
-   * 如果有人改了数据来源，这里会提醒他先查清楚。
-   */
-  check('⭐ client 从 props 拿 sessionId', /props\?: \{ sessionId\?: string \}/.test(clientSrc), true)
-  check('⭐ 组件直接注册（React 透传 props）', /LdwPlaceholder,\s*\n\s*\)/.test(clientSrc), true)
-  /** 必须打印实际收到的 props —— 把推断变成观测。 */
-  check('⭐⭐ 打印实际收到的 props（不靠推断）', /conversation\.view 收到的 props/.test(clientSrc), true)
-  check('⭐ 打印 keys 便于核对', /keys,\s*\n\s*sessionId:/.test(clientSrc), true)
+  check('不注册 conversation.view 或占位组件', !/slots\.inject\('conversation\.view'|LdwPlaceholder/.test(clientSrc), true)
+  check('sessionIdRef 初始为空且没有组件写入', /sessionIdRef: \{ current: string \} = \{ current: '' \}/.test(clientSrc) && !/sessionIdRef\.current = sid/.test(clientSrc), true)
 }
 
 console.log('\n[2] ⭐⭐ 任务必须带 sessionId')
@@ -93,13 +86,13 @@ console.log('\n[3] ⭐⭐⭐ 领活必须按会话过滤（核心）')
   check('⭐ 响应带 sessionId', /\.\.\.\(job\.sessionId === undefined \? \{\} : \{ sessionId: job\.sessionId \}\)/.test(hostSrc), true)
 }
 
-console.log('\n[4] ⭐⭐ client 领活必须带上自己的会话身份')
+console.log('\n[4] client 空 sessionId 时不附加会话参数')
 {
   check('⭐ 有 sessionIdRef', /const sessionIdRef: \{ current: string \}/.test(clientSrc), true)
-  check('⭐ 挂载时写入', /sessionIdRef\.current = sid/.test(clientSrc), true)
   check('⭐⭐ 领活带 ?session=', /'&session=' \+ encodeURIComponent\(sid\)/.test(clientSrc), true)
   /** ⚠️ 没拿到时**不带参数**，而不是带空串 —— 空串会导致谁也领不到。 */
   check('⭐⭐ 没拿到时不带参数', /sid === '' \? '' : '&session='/.test(clientSrc), true)
+  check('说明会话隔离暂时回退为按平台派发', /按平台派发/.test(clientSrc), true)
 }
 
 console.log('\n[5] ⭐⭐ 上报路由存在且容错')

@@ -4,48 +4,39 @@
  * 这里**不碰 DOM、不碰 React** —— 离线回归脚本（`scripts/verify-float.mjs`）
  * 从 `lib/index.js` 导入后直接断言。
  *
- * ## 三种模式
+ * ## 两种模式
  *
- *   - `tab`       默认。宿主贴在「网页版对话」标签的占位符上 —— 原有行为，老用户无感。
  *   - `float`     独立浮窗：宿主按用户拖出来的矩形摆放。**整窗就是那张网页**（工具条 + webview，
- *                 与标签页是同一套布局）；会话列表是从右侧盖出来的抽屉，不挤窄网页。
+ *                 与标签页是同一套布局）。
  *                 不隐藏 DSH 输入框、不加遮罩。
  *   - `minimized` 收成右下角头像：宿主移出视口并 `visibility:hidden`，**webview 不卸载**。
  *
- * ⚠️ 三种模式下 webview 的挂载节点在 DOM 里的位置**完全不变**，只有坐标、尺寸和
+ * ⚠️ 两种模式下 webview 的挂载节点在 DOM 里的位置**完全不变**，只有坐标、尺寸和
  * `display` 在变 —— 这是「切换模式不触发 guest 重载」的前提（见 client 的 LdwHost）。
  */
 
-export type WindowMode = 'tab' | 'float' | 'minimized'
+export type WindowMode = 'float' | 'minimized'
 
 /** 会改模式的动作。 */
 export type ModeAction =
   /** 打开浮窗（从任何模式）。 */
   | 'open-float'
-  /** 浮窗 ↔ 标签互切：当前是浮窗就回标签，否则打开浮窗。 */
+  /** 浮窗 ↔ 最小化互切。 */
   | 'toggle'
   /** 最小化（只对浮窗有意义；其它模式保持不变）。 */
   | 'minimize'
   /** 从头像还原（只对 minimized 有意义）。 */
   | 'restore'
-  /** 回到标签页模式。 */
-  | 'back-to-tab'
-
-export const WINDOW_MODES: readonly WindowMode[] = ['tab', 'float', 'minimized']
+export const WINDOW_MODES: readonly WindowMode[] = ['float', 'minimized']
 
 /**
- * localStorage 键：模式 / 矩形 / 会话抽屉（记不住只是「下次回到默认」，不影响本次会话）。
+ * localStorage 键：模式 / 矩形（记不住只是「下次回到默认」，不影响本次会话）。
  *
  * 矩形的键带 `.v2`：第一版浮窗是窄三栏，那时存的矩形是按三栏调的；第二版整窗放网页，
  * 旧矩形读回来只会让窗口比新的默认值小一圈，所以换键让它一次性回到新默认值。
  */
 export const MODE_STORAGE_KEY = 'dsh-webin.float.mode'
 export const RECT_STORAGE_KEY = 'dsh-webin.float.rect.v2'
-/** 会话抽屉是否展开：只存 `'open'`，没有记录 / 其它值都按收起处理。 */
-export const DRAWER_STORAGE_KEY = 'dsh-webin.float.drawer'
-/** 会话抽屉的宽度（盖在网页右侧，不占布局）。 */
-export const DRAWER_WIDTH = 260
-
 export interface FloatRect {
   left: number
   top: number
@@ -67,15 +58,6 @@ export interface HostBox {
   visible: boolean
 }
 
-/** 标签占位符量出来的矩形（`HostRect` 的形状子集）。 */
-export interface TabRect {
-  left: number
-  top: number
-  width: number
-  height: number
-  visible?: boolean
-}
-
 /** 浮窗最小尺寸 / 默认尺寸的上限（默认尺寸按视口比例算，再被这里封顶）。 */
 export const FLOAT_MIN_WIDTH = 480
 export const FLOAT_MIN_HEIGHT = 320
@@ -94,11 +76,11 @@ export const HIDDEN_LEFT = -10000
 
 const finite = (n: unknown): n is number => typeof n === 'number' && Number.isFinite(n)
 
-/** 从 localStorage 读出来的原始值 → 模式。非法 / 没有 ⇒ `tab`。 */
+/** 从 localStorage 读出来的原始值 → 模式。启动不恢复旧模式，所有旧值和非法值都回 `float`。 */
 export function parseMode(value: unknown): WindowMode {
   return typeof value === 'string' && (WINDOW_MODES as readonly string[]).includes(value)
     ? (value as WindowMode)
-    : 'tab'
+    : 'float'
 }
 
 /** 模式状态机（纯函数：同样的 (mode, action) 永远得到同样的结果）。 */
@@ -108,32 +90,21 @@ export function nextMode(mode: WindowMode, action: ModeAction): WindowMode {
     case 'open-float':
       return 'float'
     case 'toggle':
-      return current === 'float' ? 'tab' : 'float'
+      return current === 'float' ? 'minimized' : 'float'
     case 'minimize':
       return current === 'float' ? 'minimized' : current
     case 'restore':
       return current === 'minimized' ? 'float' : current
-    case 'back-to-tab':
-      return 'tab'
     default:
       return current
   }
 }
 
 /**
- * 浮动按钮专用的三态循环：最小化 → 浮窗 → 标签页 → 最小化。
- * 标题栏的单独按钮继续使用 open-float / back-to-tab / minimize，不受此函数影响。
+ * 浮动按钮专用的两态切换：浮窗 ↔ 最小化。
  */
 export function nextCycleMode(mode: WindowMode): WindowMode {
-  switch (parseMode(mode)) {
-    case 'minimized':
-      return 'float'
-    case 'float':
-      return 'tab'
-    case 'tab':
-    default:
-      return 'minimized'
-  }
+  return parseMode(mode) === 'float' ? 'minimized' : 'float'
 }
 
 /** 默认矩形：偏右下、占视口约 80% × 82%（封顶 1280 × 860），不小于最小尺寸、不超出视口。 */
@@ -279,52 +250,25 @@ export function shouldStartDrag(target: DragTargetLike | null | undefined): bool
   return true
 }
 
-/** 从 localStorage 读出来的原始值 → 会话抽屉是否展开。只有 `'open'` 算展开（默认收起）。 */
-export function parseDrawerOpen(value: unknown): boolean {
-  return value === 'open'
-}
-
-/** 会话抽屉的开关（纯函数）：`toggle` 取反，`open` / `close` 直接定值。 */
-export function nextDrawerOpen(open: boolean, action: 'toggle' | 'open' | 'close'): boolean {
-  switch (action) {
-    case 'open':
-      return true
-    case 'close':
-      return false
-    case 'toggle':
-      return !open
-    default:
-      return open
-  }
-}
-
-/** 写回 localStorage 的值：展开存 `'open'`，收起不存（默认状态不留键）。 */
-export function drawerStorageValue(open: boolean): string | null {
-  return open ? 'open' : null
-}
-
 /**
- * 三种模式下宿主的盒子。
+ * 两种模式下宿主的盒子。
  *
- *   - `tab`：跟随占位符；占位符不在（标签切走）⇒ 挪出视口 + 不可见。
  *   - `float`：用户矩形，可见。
  *   - `minimized`：挪出视口 + 不可见，但**尺寸保持浮窗大小** —— 还原时网页不用重新布局。
  */
-export function hostBoxFor(mode: WindowMode, tab: TabRect | null, float: FloatRect): HostBox {
-  if (mode === 'float') {
+export function hostBoxFor(mode: WindowMode, float: FloatRect): HostBox {
+  const normalized = parseMode(mode)
+  if (normalized === 'float') {
     return { left: float.left, top: float.top, width: float.width, height: float.height, visible: true }
   }
-  if (mode === 'minimized') {
+  if (normalized === 'minimized') {
     return { left: HIDDEN_LEFT, top: 0, width: float.width, height: float.height, visible: false }
   }
-  if (tab === null || tab.visible === false) {
-    return { left: HIDDEN_LEFT, top: 0, width: 800, height: 600, visible: false }
-  }
-  return { left: tab.left, top: tab.top, width: tab.width, height: tab.height, visible: true }
+  return { left: float.left, top: float.top, width: float.width, height: float.height, visible: true }
 }
 
 // ---------------------------------------------------------------------------
-// 会话列表（浮窗的会话抽屉）
+// 会话映射（供 host API 与诊断使用；界面抽屉已移除）
 // ---------------------------------------------------------------------------
 
 /** 备注长度上限（字符）。 */
@@ -420,20 +364,6 @@ export function normalizeSessionRows(value: unknown): SessionRow[] {
     if (row !== null) out.push(row)
   }
   return out
-}
-
-/** 会话抽屉该显示什么：读取中 / 读失败 / 空态 / 列表。 */
-export type SessionListState = 'loading' | 'error' | 'empty' | 'list'
-
-export function sessionListState(state: {
-  loading?: boolean
-  error?: string
-  rows?: unknown[]
-}): SessionListState {
-  if (state.loading === true) return 'loading'
-  if (typeof state.error === 'string' && state.error !== '') return 'error'
-  if (!Array.isArray(state.rows) || state.rows.length === 0) return 'empty'
-  return 'list'
 }
 
 const pad2 = (n: number): string => (n < 10 ? `0${n}` : String(n))

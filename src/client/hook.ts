@@ -2304,43 +2304,6 @@ export function buildSnapshotScript(hints: ProbeHints = {}): string {
 }
 
 /**
- * 通用网页会话候选提取：只读当前页面中的同源 /chat/<id> 链接，不编造标题或时间。
- * 返回 candidates（已去重），便于 diag 校准；title 缺失时回退为「会话 <短id>」。
- */
-export function buildWebSessionScript(): string {
-  return `(function () {
-  var out = [];
-  var seen = {};
-  var base = location.hostname.toLowerCase();
-  var allowedPrefixes = ['/chat/', '/chat', '/c/', '/c', '/conversation/', '/conversation', '/session/', '/session'];
-  var links = Array.prototype.slice.call(document.querySelectorAll('a[href]'));
-  for (var i = 0; i < links.length; i++) {
-    var a = links[i];
-    var href = '';
-    try { href = String(a.href || ''); } catch (e) { continue; }
-    var u;
-    try { u = new URL(href, location.href); } catch (e) { continue; }
-    var host = u.hostname.toLowerCase();
-    if (host !== base && !host.endsWith('.' + base)) continue;
-    var pathLower = u.pathname.toLowerCase();
-    if (!allowedPrefixes.some(function (prefix) { return pathLower === prefix || pathLower.startsWith(prefix + '/'); })) continue;
-    if (u.protocol !== 'https:' && u.protocol !== 'http:') continue;
-    var key = u.origin + u.pathname;
-    if (seen[key]) continue;
-    var title = '';
-    try {
-      title = String(a.getAttribute('title') || a.getAttribute('aria-label') || a.textContent || '').replace(/\\s+/g, ' ').trim();
-    } catch (e) { title = ''; }
-    if (!title) continue;
-    var id = u.pathname.split('/').filter(Boolean).pop() || '';
-    seen[key] = 1;
-    out.push({ title: title.slice(0, 200), url: u.href, id: id });
-  }
-  return JSON.stringify({ candidates: out.slice(0, 100), count: out.length, url: location.href });
-})();`
-}
-
-/**
  * 回写登录态快照。传入 `buildSnapshotScript()` 产出的 JSON 字符串。
  *
  * ⚠️ **localStorage 和 cookie 都要回写**。早期版本只写了 localStorage，

@@ -5,14 +5,13 @@
  * ## 用户的两条要求
  *
  * 1. 「每次新建会话的时候，应该在这里加个 LDW，让登录一下」
- *    → 早期是 `conversation.input.left` 的入口按钮；m02553 起搬进输入框「+」菜单
- *      （宿主 commandUi 客户端贡献，见 verify-command-menu.mjs）
+ *    → 入口在输入框「+」菜单；平台登录可从设置页打开对应浮窗
  * 2. 「如果是已登录才能使用 LDW 那俩模型」
  *    → 未登录的平台**不列出模型**，且**调用时直接报错**
  *
  * ## 为什么判据是「登录快照」而不是「浏览器在线」
  *
- * 用「在线」会导致：重启 DSH 后、用户还没切到 LDW 标签时，模型从选择器里
+ * 用「在线」会导致：重启 DSH 后、用户还没打开浮窗时，模型从选择器里
  * 消失 —— 用户会以为插件坏了。快照是持久化的，记录「上次确实登录过」。
  *
  * ## 为什么不能只看「快照文件存在」
@@ -233,7 +232,7 @@ console.log('\n[7] ⭐ 未登录时调用模型 → 明确报错（不是莫名�
   check('⭐ 以 error 结束', finish?.reason?.kind, 'error')
   check('⭐ 错误码 WEBIN_NOT_LOGGED_IN', finish?.reason?.failure?.code, 'WEBIN_NOT_LOGGED_IN')
   check('⭐ 提示里说了怎么登录', /登录/.test(finish?.reason?.failure?.message ?? ''), true)
-  check('⭐ 提示里提到「网页版对话」按钮或标签', /网页版对话/.test(finish?.reason?.failure?.message ?? ''), true)
+  check('⭐ 提示里指向「+」菜单里的浮窗入口', /\+.*打开网页版对话浮窗/.test(finish?.reason?.failure?.message ?? ''), true)
   /** 不能真的派发任务（否则页面会跳登录页）。 */
   check('没有派发任务', chunks.some((c) => c.type === 'text-delta'), false)
 }
@@ -286,7 +285,6 @@ console.log('\n[10] ⭐ client 侧：入口在输入框「+」菜单里（不再
   check('⭐ 模型行前缀 model:', client.includes('"model:" + p.id') || client.includes("'model:' + p.id"), true)
   check('⭐ 面板动作桥 panelBridge', client.includes('panelBridge'), true)
   check('⭐ 桥在卸载时摘掉', /panelBridge = null/.test(client), true)
-  check('⭐ 打开失败退回设置页', /openSettingsAtLdwSection/.test(client), true)
   check('⭐ 切模型走 modelDirectories', client.includes('modelDirectories'), true)
   check('⭐ 切模型失败不打断', /切换网页版模型失败/.test(client), true)
   /**
@@ -314,22 +312,13 @@ console.log('\n[10b] ⭐ 设置页有登录按钮（用户要求的入口在这�
   check('样式含 .ldw-loginrow-name', client.includes('.ldw-loginrow-name'), true)
   /** 说明登录态会持久化（用户最关心重启后还要不要重登）。 */
   check('⭐ 说明登录态会保存', /重启 DSH 后仍有效/.test(client), true)
-  /**
-   * ⭐ 「去登录」= 切到本插件的浏览器视图。
-   * 那是**唯一**能真正输账号密码的地方。
-   */
-  check('⭐ 去登录会切视图', /switchToLdwView/.test(client), true)
-  /** 切视图三条路依次试（精确 → 宽泛 → 兜底）。 */
-  check('⭐ 先找标签栏内的 tab', client.includes('data-conversation-tabs'), true)
-  /**
-   * ⚠️ 产物里选择器是 `"[role=\"tab\"]"` —— 引号被转义了，
-   * 所以判据不能写裸的 `[role="tab"]`（踩过）。用 `role=` + `tab` 两段找。
-   */
-  check('⭐ 兜底找 role=tab', /\[role=\\"tab\\"\]/.test(client), true)
+   /** 「去登录」通过面板桥切平台并打开浮窗，不再切换 conversation.view 标签。 */
+   const source = readFileSync(join(ROOT, 'src', 'client', 'index.ts'), 'utf8')
+   check('⭐ 去登录通过面板桥打开对应平台', /panelBridge\?\.open\(platform\)/.test(source), true)
+   check('⭐ 打开登录平台时切到浮窗', /open:\s*\(platformId\?: string\): string => \{\s*if \(platformId !== undefined && platformId !== ''\) switchPlatform\(platformId\)\s*setMode\('float'\)/.test(source), true)
+   check('⭐ 不再依赖标签切换或 tab 选择器', /switchToLdwView|data-conversation-tabs|\[role="tab"\]/.test(source), false)
   /** 输入框左侧那个按钮已撤掉，套娃判重也就不需要了。 */
   check('⭐ 不再有套娃判重（入口已撤）', /ldw-entry/.test(client), false)
-  /** 找不到时说明下一步做什么。 */
-  check('⭐ 找不到标签时给下一步', /先发一条消息让会话建立/.test(client), true)
 }
 
 console.log('\n[11] client 与 host 用同一套登录判断（不能各写一份）')

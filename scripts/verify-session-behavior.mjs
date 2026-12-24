@@ -1,10 +1,11 @@
 #!/usr/bin/env node
 /**
- * ## 会话隔离的**行为验证**（用真 host，不是源码断言）
+ * ## Host 会话派发行为验证（插件 UI 当前使用平台级回退）
  *
- * 用户要求「不要猜」。源码断言只能证明「代码里写了过滤」，
- * 证明不了「过滤真的生效」。这里起**真 host**，模拟两个窗口，
- * 验证：
+ * 源码断言只能证明「代码里写了过滤」，证明不了「过滤真的生效」。
+ * 这里直接测真实 JobQueue：显式 session 请求仍按会话优先匹配，未匹配时
+ * 回退派发；当前 client 移除 conversation.view 后不传 session，按平台派发。
+ * 这组测试验证 host 的兼容行为，不代表 UI 仍保证会话隔离。验证：
  *
  *   1. 窗口 A 领不走属于窗口 B 的任务
  *   2. 窗口 B 能领走自己的任务
@@ -60,7 +61,7 @@ function extractClass(name) {
 // eslint-disable-next-line no-new-func
 const JobQueue = new Function(`${extractClass('JobQueue')}\nreturn JobQueue`)()
 
-console.log('=== 会话隔离（行为验证）===\n')
+console.log('=== Host 会话过滤与平台级回退（行为验证）===\n')
 
 console.log('[1] ⭐⭐⭐ 本会话优先，但**绝不因为对不上就让任务没人领**')
 {

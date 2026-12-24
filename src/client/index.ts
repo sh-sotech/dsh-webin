@@ -17,7 +17,6 @@ import {
   buildRestoreScript,
   buildScrapeScript,
   buildSnapshotScript,
-  buildWebSessionScript,
   loadSnapshot,
   saveSnapshot,
   type ProbeHints,
@@ -46,33 +45,20 @@ import { DEFAULT_CONFIG, describeConfig, LIMITS, type WebinConfig } from '../sha
 import { snapshotLooksLoggedIn } from '../shared/auth-snapshot'
 import { currentVersion, formatBuiltAt } from '../shared/version'
 import {
-  DRAWER_STORAGE_KEY,
-  DRAWER_WIDTH,
   MODE_STORAGE_KEY,
-  NOTE_MAX_LENGTH,
   RECT_STORAGE_KEY,
   clampFloatRect,
   defaultFloatRect,
-  displaySessionKey,
-  drawerStorageValue,
-  formatSessionTime,
   hostBoxFor,
   moveFloatRect,
-  nextDrawerOpen,
   nextMode,
   nextCycleMode,
-  normalizeSessionRows,
-  parseDrawerOpen,
   parseMode,
   parseFloatRect,
   resizeFloatRect,
   shouldStartDrag,
-  sessionListState,
-  shortUrl,
   type DragTargetLike,
   type FloatRect,
-  type SessionRow,
-  type TabRect,
   type Viewport,
   type WindowMode,
 } from '../shared/float-window'
@@ -82,7 +68,7 @@ import {
  *
  * 内置表打底；用户自定义 provider 由 host 半从 `~/.dsh/webin/providers/` 读出后，
  * 通过 `applyCustomProviders()` 灌进来。**放在模块级**是因为面板组件会被
- * 反复挂载/卸载（切标签），注册表不该跟着重建。
+ * 反复挂载/卸载时，注册表不该跟着重建。
  */
 const registryRef = { current: new ProviderRegistry() }
 
@@ -557,10 +543,7 @@ const CSS = `
   font:var(--dsw-font-xxs-12);color:var(--dsw-alias-label-quaternary);text-decoration:underline;
   text-underline-offset:2px;text-decoration-color:color-mix(in srgb,currentColor 40%,transparent)}
 .ldw-linkbtn:hover{color:var(--dsw-alias-label-secondary)}
-/* ── 浮窗（QQ 式中间层）：标题栏 + 整窗网页 + 会话抽屉 ──
-   结构固定为 标题栏 / [网页｜会话抽屉（盖在网页上）] / 缩放角 / 头像。
-   网页区占满浮窗宽度：抽屉是 absolute 覆盖层，不参与挤压（第一版的三栏把网页挤得没法读）。
-   标签模式下标题栏与抽屉 display:none，网页所在的子树不动，DOM 节点不挪位。 */
+/* ── 浮窗：标题栏 + 整窗网页 / 缩放角 / 头像 ── */
 .webin-host.webin-float{border-radius:12px;
   box-shadow:0 12px 40px color-mix(in srgb,#000 34%,transparent),0 0 0 .5px var(--dsw-alias-border-l2)}
 .webin-title{flex:none;display:flex;align-items:center;gap:4px;height:36px;padding:0 6px 0 12px;box-sizing:border-box;
@@ -571,31 +554,9 @@ const CSS = `
   color:var(--dsw-alias-label-primary);font-weight:540}
 .webin-body{position:relative;flex:auto;min-height:0;display:flex}
 .webin-center{position:relative;flex:auto;min-width:0;min-height:0;display:flex;flex-direction:column}
+.webin-avatar.webin-avatar-minimized{border:2px solid var(--dsw-alias-state-success-primary)}
 .webin-avatar:focus-visible{outline:2px solid color-mix(in srgb,var(--dsw-alias-state-business-primary) 70%,transparent);
   outline-offset:1px}
-/* 会话抽屉：盖在网页右侧（absolute，相对 .webin-body），宽度由 DRAWER_WIDTH 在行内给出。
-   默认收起（display:none）；展开时 .webin-center 的宽度不变，只是右边被遮住一截。 */
-.webin-drawer{position:absolute;top:0;right:0;bottom:0;z-index:3;
-  display:flex;flex-direction:column;gap:6px;padding:8px;box-sizing:border-box;overflow:auto;
-  background:var(--dsw-alias-bg-layer-1);border-left:.5px solid var(--dsw-alias-border-l3);
-  box-shadow:-8px 0 24px color-mix(in srgb,#000 14%,transparent)}
-.webin-drawer-h{flex:none;display:flex;align-items:center;gap:4px;
-  font:var(--dsw-font-xxxs-11);color:var(--dsw-alias-label-tertiary);padding:2px 0 4px 6px}
-.webin-sess{display:flex;flex-direction:column;gap:3px;padding:7px 8px;border-radius:8px;
-  border:.5px solid var(--dsw-alias-border-l1);
-  background:color-mix(in srgb,var(--dsw-alias-bg-layer-2) 60%,transparent)}
-.webin-sess-key{font:var(--dsw-font-xxs-12);color:var(--dsw-alias-label-primary);
-  overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.webin-sess-meta{display:flex;gap:8px;font:var(--dsw-font-xxxs-11);color:var(--dsw-alias-label-tertiary);
-  white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.webin-sess-note{display:flex;gap:4px;margin-top:2px}
-.webin-sess-note input{flex:auto;min-width:0;height:22px;padding:0 6px;border-radius:5px;
-  border:.5px solid var(--dsw-alias-border-l2);background:var(--dsw-alias-bg-base);
-  color:var(--dsw-alias-label-primary);font:var(--dsw-font-xxxs-11)}
-.webin-sess-note input:focus{outline:1px solid color-mix(in srgb,var(--dsw-alias-state-business-primary) 60%,transparent)}
-.webin-empty{padding:10px 8px;font:var(--dsw-font-xxxs-11);color:var(--dsw-alias-label-tertiary);
-  line-height:1.6;text-align:center}
-/* 缩放柄的层级要高于会话抽屉（z-index:3）：抽屉展开时右下角仍要能拖。 */
 .webin-resize{position:absolute;right:0;bottom:0;width:16px;height:16px;cursor:nwse-resize;touch-action:none;z-index:4}
 /* 头像挂在宿主里面（宿主隐藏时它自己 visibility:visible 重新露出来），不需要第二个挂载点 */
 .webin-avatar{position:fixed;right:20px;bottom:20px;width:48px;height:48px;border-radius:50%;cursor:pointer;
@@ -863,43 +824,6 @@ const CSS = `
 `
 
 // ---------------------------------------------------------------------------
-// 占位符 ↔ 常驻宿主的坐标通道
-// ---------------------------------------------------------------------------
-
-/**
- * 为什么需要这层：**`conversation.view` 切标签会卸载组件**。
- *
- * 证据（DSH 客户端 bundle）：
- *   - `conversation.view` 声明为 `kind: 'list'`（`ui-conversation/lib/client.js:18209`）
- *   - 渲染点传了 `{ only: viewId }`（同文件 `:16412-16421`）
- *   - renderer 对 `only` 的处理是 **filter + 单元素 map**，不是 CSS 隐藏
- *     （`ui-renderer/lib/client.js:1193-1196`）；React 兄弟 key 变化 ⇒ 旧子树整体卸载
- *   - 全部 client bundle 里 `keepAlive` / `Offscreen` **零命中**
- *
- * 后果：若把 `<webview>` 直接放在 `conversation.view` 里，用户一切到「对话」看回答，
- * guest 就被销毁、lease 被释放、轮询全停 —— 生成中的回答直接中断。
- *
- * 所以拆成两半：
- *   - **常驻宿主**挂 `shell.overlay`（`kind: 'list'` + `scope: 'root'`，渲染点
- *     `renderSlot('shell.overlay', {})` 不传 `only` ⇒ 永不卸载，`ui-layout/lib/client.js:312,617`）
- *     官方 `ui-chat` 的额度浮层就是这么挂的（`ui-chat/lib/client.js:12473`）
- *   - **占位符**留在 `conversation.view` 里，只负责量自己的矩形并广播
- *
- * ⚠️ 宿主容器**绝不重新挂载**：Electron 的 `<webview>` 一旦从 DOM 移除再插入，
- * guest 会重新加载 —— 那就白拆了。所以宿主只改坐标，DOM 节点自始至终不动。
- */
-interface HostRect {
-  left: number
-  top: number
-  width: number
-  height: number
-  visible: boolean
-}
-
-let hostRect: HostRect | null = null
-const rectListeners = new Set<(r: HostRect | null) => void>()
-
-// ---------------------------------------------------------------------------
 // 浮窗模式（QQ 式中间层）：模式与矩形的持久化
 //
 // 模式和矩形都记在 localStorage：用户拖到哪里、上次用的是浮窗还是标签，重启后保持。
@@ -926,48 +850,15 @@ interface DragState {
   origin: FloatRect
 }
 
-/** 会话抽屉（浮窗右侧）里会话列表的读取状态。 */
-interface SessionsState {
-  platform: string
-  rows: SessionRow[]
-  error: string
-  loading: boolean
-}
-
-const EMPTY_SESSIONS: SessionsState = { platform: '', rows: [], error: '', loading: false }
-
-/** 读上次的模式；没有记录 / 读不了 ⇒ tab（老用户行为不变）。 */
+/** 每次启动都默认浮窗；只保留矩形，不恢复最小化或旧 tab 状态。 */
 function readFloatMode(): WindowMode {
-  try {
-    return parseMode(window.localStorage.getItem(MODE_STORAGE_KEY))
-  } catch {
-    return 'tab'
-  }
+  void MODE_STORAGE_KEY
+  return 'float'
 }
 
 function writeFloatMode(mode: WindowMode): void {
   try {
-    if (mode === 'tab') window.localStorage.removeItem(MODE_STORAGE_KEY)
-    else window.localStorage.setItem(MODE_STORAGE_KEY, mode)
-  } catch {
-    /* 隐私模式：记不住不影响本次会话 */
-  }
-}
-
-/** 读上次会话抽屉是否展开；没有记录 / 读不了 ⇒ 收起（默认）。 */
-function readDrawerOpen(): boolean {
-  try {
-    return parseDrawerOpen(window.localStorage.getItem(DRAWER_STORAGE_KEY))
-  } catch {
-    return false
-  }
-}
-
-function writeDrawerOpen(open: boolean): void {
-  try {
-    const value = drawerStorageValue(open)
-    if (value === null) window.localStorage.removeItem(DRAWER_STORAGE_KEY)
-    else window.localStorage.setItem(DRAWER_STORAGE_KEY, value)
+    window.localStorage.setItem(MODE_STORAGE_KEY, mode)
   } catch {
     /* 隐私模式：记不住不影响本次会话 */
   }
@@ -994,26 +885,8 @@ function writeFloatRect(rect: FloatRect): void {
   }
 }
 
-/**
- * 当前窗口挂在哪个 DSH 会话上。
- *
- * ## 谁写入
- *
- * `LdwPlaceholder`（挂在 `conversation.view` 上）从 props 拿到 DSH 给的
- * `sessionId` 后写进来并上报 host。
- *
- * ## 谁读
- *
- * 发送循环领活时带上它（`?session=<id>`）—— host 据此只派发属于本窗口的
- * 任务。没有它就会「所有窗口都生效」（用户实测报过）。
- *
- * ⚠️ 是模块级而不是 state：发送循环跑在 `setInterval` 里，读 state 会拿到
- * 闭包里的旧值。ref 语义更合适。
- */
+/** conversation.view 已移除；为空时 host 按平台派发（会话隔离暂时回退）。 */
 const sessionIdRef: { current: string } = { current: '' }
-
-/** 「props 已经打过日志了吗」—— 只打一次，不刷屏。 */
-let propsLogged = false
 
 /**
  * 最近一次 DOM 抓取的诊断信息（跟着心跳上报给 host）。
@@ -1062,6 +935,41 @@ const domReportRef: { current: Record<string, unknown> | undefined } = { current
  * **不需要任何持久化**：模块级变量在 reload 后随模块重建，正好重置。
  */
 const loadedBundleRev: { current: string | null } = { current: null }
+
+/** 先滚到底、等待虚拟列表重渲染，再抓取回复。 */
+async function scrapeWithScroll(el: GuestElement, timeoutMs: number): Promise<string> {
+  try {
+    await execJs<string>(el, buildScrollScript(), 5_000)
+  } catch {
+    /* 滚动失败继续抓取 */
+  }
+  await new Promise((resolve) => setTimeout(resolve, 400))
+  return execJs<string>(el, buildScrapeScript(), timeoutMs)
+}
+
+/** 剔除正文中混入的独立思考文本（hook 与 DOM 两条交付路径共用）。 */
+function stripThinkFromText(text: string, think: string, tag: string): string {
+  const t = think.trim()
+  if (t.length < 20) return text
+  const at = text.indexOf(t)
+  if (at >= 0) {
+    console.warn(`[dsh-webin] 正文里混进了思考（${tag}），已剔除（直接命中）`, { removed: t.length })
+    return (text.slice(0, at) + text.slice(at + t.length)).trim()
+  }
+  const tLines = t.split('\n').map((s) => s.trim()).filter((s) => s !== '')
+  const head = tLines[0]
+  const tail = tLines[tLines.length - 1]
+  if (tLines.length >= 2 && head !== undefined && tail !== undefined) {
+    const lLines = text.split('\n')
+    const hi = lLines.findIndex((s) => s.trim() === head)
+    const ti = lLines.findIndex((s, i) => i > hi && s.trim() === tail)
+    if (hi >= 0 && ti > hi) {
+      console.warn(`[dsh-webin] 正文里混进了思考（${tag}），已剔除（逐行命中）`, { from: hi, to: ti })
+      return [...lLines.slice(0, hi), ...lLines.slice(ti + 1)].join('\n').trim()
+    }
+  }
+  return text
+}
 
 /**
  * 当前任务的提示词 —— 诊断时用它做 needle。
@@ -1147,19 +1055,6 @@ const scrapeDiagRef: {
  */
 const DRAIN_INTERVAL_MS = 1_500
 
-function publishRect(rect: HostRect | null): void {
-  hostRect = rect
-  for (const fn of rectListeners) fn(rect)
-}
-
-function subscribeRect(fn: (r: HostRect | null) => void): () => void {
-  rectListeners.add(fn)
-  fn(hostRect)
-  return () => {
-    rectListeners.delete(fn)
-  }
-}
-
 /**
  * 判断一份快照是否**真的处于登录态**。
  *
@@ -1228,7 +1123,7 @@ function desktopBrowser(): DesktopBrowserBridge | undefined {
  * LDW **常驻宿主**：申请一个真实浏览器 guest 并挂载。
  *
  * 挂在 `shell.overlay`（root scope，永不卸载），用 `position:fixed` 贴到
- * `LdwPlaceholder` 量出来的矩形上。**这个组件的 DOM 节点自始至终不移动、不重建** ——
+  * 根据浮窗矩形摆放。**这个组件的 DOM 节点自始至终不移动、不重建** ——
  * Electron 的 `<webview>` 一旦从 DOM 摘除再插回，guest 会重新加载。
  *
  * guest 的三条硬约束来自 DSH 主进程 `will-attach-webview`（main.js:9682-9707）：
@@ -1343,18 +1238,14 @@ export function LdwHost(): unknown {
   const [lastSend, setLastSend] = useState<{ at: string; how: string; chars: number } | undefined>(undefined)
   /** 诊断输出（页面结构 dump）。 */
   const [diagnosis, setDiagnosis] = useState('')
-  /** 占位符当前的矩形；null = LDW 标签不在前台。 */
-  const [rect, setRect] = useState<HostRect | null>(hostRect)
   /** 自校正偏移量（抵消可能的 transform 祖先；无 transform 时保持 0）。 */
   const [pos, setPos] = useState({ left: 0, top: 0 })
 
   /**
-   * 窗口模式：`tab`（默认）/ `float`（浮窗）/ `minimized`（右下角头像）。
-   * 见 `src/shared/float-window.ts` 顶部说明 —— 三种模式下 webview 的挂载节点不动。
+   * 窗口模式：`float`（浮窗）/ `minimized`（右下角头像）。
+   * 两种模式下 webview 的挂载节点不动。
    */
   const [mode, setMode] = useState<WindowMode>(() => readFloatMode())
-  /** 会话抽屉是否展开（只在浮窗模式下可见；展开状态记在本机，下次打开浮窗保持）。 */
-  const [drawerOpen, setDrawerOpen] = useState<boolean>(() => readDrawerOpen())
   /** 视口尺寸：浮窗矩形按它收边，窗口缩放时重新量。 */
   const [viewport, setViewport] = useState<Viewport>(() => readViewport())
   /** 浮窗矩形（视口坐标）。 */
@@ -1368,10 +1259,6 @@ export function LdwHost(): unknown {
   useEffect(() => {
     writeFloatMode(mode)
   }, [mode])
-
-  useEffect(() => {
-    writeDrawerOpen(drawerOpen)
-  }, [drawerOpen])
 
   useEffect(() => {
     const onResize = (): void => setViewport(readViewport())
@@ -1422,14 +1309,6 @@ export function LdwHost(): unknown {
   }
 
   /**
-   * 是否收起下方 DSH 自己的输入框。
-   *
-   * 初值从 localStorage 读：用户的意图是「一次选择，长期有效」，
-   * 每次打开面板都要再点一次等于没做这个功能。
-   */
-  const [composerHidden, setComposerHidden] = useState<boolean>(() => readComposerHidden())
-
-  /**
    * 当前驱动哪个平台。切换它会重建 guest（新 workspace ⇒ 新 partition ⇒ 独立登录态）。
    *
    * ## ⭐ 初值为什么不是 DEFAULT_PROVIDER_ID
@@ -1455,141 +1334,11 @@ export function LdwHost(): unknown {
     setDiagnosis('')
   }
 
-  /** 浮窗会话抽屉：当前平台的会话列表。 */
-  const [sessions, setSessions] = useState<SessionsState>(EMPTY_SESSIONS)
-  /** 当前平台网页侧自带的会话候选（与 DSH 路由会话分组，不混合）。 */
-  const [webSessions, setWebSessions] = useState<{
-    platform: string
-    rows: Array<{ title: string; url: string; id: string }>
-    loading: boolean
-    error: string
-  }>({ platform: '', rows: [], loading: false, error: '' })
-  /** 抽屉里正在编辑 / 保存失败的备注（按会话键）。 */
-  const [noteDraft, setNoteDraft] = useState<Record<string, string>>({})
-  const [noteError, setNoteError] = useState<Record<string, string>>({})
-
-  const loadSessions = useMemo(
-    () =>
-      async (platform: string): Promise<SessionsState> => {
-        const res = await fetchJson(`/dsh-webin/api/sessions/${encodeURIComponent(platform)}`).catch(() => undefined)
-        if (res === undefined) return { platform, rows: [], error: 'host 不可达', loading: false }
-        if (!res.ok) return { platform, rows: [], error: `HTTP ${res.status}`, loading: false }
-        const data = (await res.json().catch(() => ({}))) as { sessions?: unknown }
-        return { platform, rows: normalizeSessionRows(data.sessions), error: '', loading: false }
-      },
-    [],
-  )
-
-  /** 在当前 webview 读取平台侧会话候选；只传脱敏摘要和链接，标题由页面 DOM 提供。 */
-  const loadWebSessions = useMemo(
-    () =>
-      async (platform: string): Promise<void> => {
-        setWebSessions({ platform, rows: [], loading: true, error: '' })
-        const el = hostRef.current?.querySelector('webview') as GuestElement | null
-        if (el === null) {
-          setWebSessions({ platform, rows: [], loading: false, error: '浏览器尚未就绪' })
-          return
-        }
-        const raw = await execJs<string>(el, buildWebSessionScript(), 12_000)
-        if (raw === EXEC_TIMEOUT) {
-          setWebSessions({ platform, rows: [], loading: false, error: '读取超时（页面可能正在导航）' })
-          return
-        }
-        try {
-          const data = JSON.parse(String(raw)) as {
-            candidates?: unknown
-            count?: unknown
-            url?: unknown
-          }
-          const candidates = Array.isArray(data.candidates) ? data.candidates : []
-          const rows = candidates
-            .filter((row): row is { title: string; url: string; id: string } => {
-              if (row === null || typeof row !== 'object') return false
-              const r = row as { title?: unknown; url?: unknown; id?: unknown }
-              return typeof r.title === 'string' && r.title !== '' &&
-                typeof r.url === 'string' && r.url !== '' && typeof r.id === 'string'
-            })
-            .map((row) => ({ title: row.title, url: row.url, id: row.id }))
-          setWebSessions({ platform, rows, loading: false, error: rows.length === 0 ? '当前网页未找到可识别的会话链接' : '' })
-          void postAuthDiag(platform, 'web-sessions', {
-            count: typeof data.count === 'number' ? data.count : rows.length,
-            url: typeof data.url === 'string' ? new URL(data.url, 'http://127.0.0.1').origin : '',
-          })
-        } catch {
-          setWebSessions({ platform, rows: [], loading: false, error: '页面会话结构解析失败' })
-        }
-      },
-    [],
-  )
-
-  /** 浮窗开着时每 5 秒刷新会话列表；每收到一条回复也刷一次（`at` 变了）。 */
-  useEffect(() => {
-    if (mode !== 'float') return
-    let stopped = false
-    setSessions((prev) => (prev.platform === platformId ? prev : { platform: platformId, rows: [], error: '', loading: true }))
-    const run = (): void => {
-      void loadSessions(platformId).then((next) => {
-        if (stopped) return
-        setSessions((prev) => (JSON.stringify(prev) === JSON.stringify(next) ? prev : next))
-      })
-    }
-    run()
-    const timer = window.setInterval(run, 5000)
-    return () => {
-      stopped = true
-      window.clearInterval(timer)
-    }
-  }, [mode, platformId, loadSessions, replyCount])
-
-  /** 抽屉打开时读取一次平台网页自带会话；点标题栏刷新按钮时可再触发。 */
-  useEffect(() => {
-    if (mode !== 'float' || !drawerOpen) return
-    void loadWebSessions(platformId)
-  }, [mode, drawerOpen, platformId, loadWebSessions])
-
-  /** 保存备注：空串 = 清除。成功后更新本地列表，失败把原因显示在该条下面。 */
-  const saveNote = useMemo(
-    () =>
-      async (key: string, note: string): Promise<void> => {
-        const platform = platformIdRef.current
-        const res = await fetchJson(`/dsh-webin/api/sessions/${encodeURIComponent(platform)}`, {
-          method: 'PUT',
-          headers: { 'content-type': 'application/json' },
-          body: JSON.stringify({ key, note }),
-        }).catch(() => undefined)
-        const data = (await res?.json().catch(() => ({}))) as { ok?: boolean; reason?: string } | undefined
-        if (res === undefined || !res.ok || data?.ok !== true) {
-          setNoteError((prev) => ({
-            ...prev,
-            [key]: res === undefined ? 'host 不可达' : (data?.reason ?? `HTTP ${res.status}`),
-          }))
-          return
-        }
-        setNoteError((prev) => {
-          const next = { ...prev }
-          delete next[key]
-          return next
-        })
-        setNoteDraft((prev) => {
-          const next = { ...prev }
-          delete next[key]
-          return next
-        })
-        setSessions((prev) =>
-          prev.platform === platform
-            ? { ...prev, rows: prev.rows.map((r) => (r.key === key ? { ...r, note } : r)) }
-            : prev,
-        )
-      },
-    [],
-  )
 
   /** 记住当前平台：换过平台（或代码里改过）之后，重载要回到同一个 guest / 同一份登录态。 */
   useEffect(() => {
     writePlatformId(platformId)
   }, [platformId])
-
-  useEffect(() => subscribeRect(setRect), [])
 
   useEffect(() => {
     let disposed = false
@@ -2851,69 +2600,6 @@ export function LdwHost(): unknown {
  * @param timeoutMs - 抓取超时
  * @returns 抓取脚本的原始返回（可能是 {@link EXEC_TIMEOUT}）
  */
-async function scrapeWithScroll(el: WebviewElement, timeoutMs: number): Promise<string> {
-  /** 滚 —— 失败不致命（页面结构可能变），继续抓。 */
-  try {
-    await execJs<string>(el, buildScrollScript(), 5_000)
-  } catch {
-    /* 滚动失败继续抓 */
-  }
-  /** ⭐ 关键：等虚拟列表重渲染（2~3 帧）。少了这步就会抓到旧内容/侧边栏。 */
-  await new Promise((r) => setTimeout(r, 400))
-  return execJs<string>(el, buildScrapeScript(), timeoutMs)
-}
-
-/**
- * ## ⭐⭐⭐ 剔除混进正文的思考（**两条交付路径共用**）
- *
- * ## 为什么必须有，而且必须在两处都调
- *
- * 真实页面上 `ds-think-content` **嵌套在 `ds-markdown` 内部**（思考是回复的一部分，
- * 只是折叠显示），所以「正文」里天然可能带着思考。
- *
- * ## 用户实测（我前四轮改错了地方）
- *
- * 我一直在改 **DOM 抓取**侧的排除（`render` / `readThink`），但 `/status` 的
- * 抓取诊断显示 DOM 侧读到的是**干净的** 23 字符工具调用 —— 而用户收到的却是
- * 长长的思考。⇒ **泄漏在 hook 路径上**：hook 的 `done` 事件带着 `{text, think}`，
- * 它先触发、清掉 pending、把 `text` **原样**交付，而那个 text 里混着思考。
- *
- * 所以这道兜底必须**两条路径都调**。
- *
- * ## 判据（与页面特征无关）
- *
- * `think` 是单独读出来的。若它出现在正文里，说明正文把思考也读进去了 ⇒ 删掉那段。
- * 先试直接子串；不中再按「逐行」定位（应对换行/缩进差异）。
- * 只处理足够长的思考（≥ 20 字），避免把正常正文里的短句误删。
- *
- * @param text  - 待清洗的正文
- * @param think - 单独读出来的思考（可能为空）
- * @param tag   - 日志用的来源标记（`dom` / `hook`）
- */
-const stripThinkFromText = (text: string, think: string, tag: string): string => {
-  const t = think.trim()
-  if (t.length < 20) return text
-  const at = text.indexOf(t)
-  if (at >= 0) {
-    console.warn(`[dsh-webin] 正文里混进了思考（${tag}），已剔除（直接命中）`, { removed: t.length })
-    return (text.slice(0, at) + text.slice(at + t.length)).trim()
-  }
-  /** 逐行兜底：思考的首行与末行都在正文里 ⇒ 删掉它们之间的区间。 */
-  const tLines = t.split('\n').map((s) => s.trim()).filter((s) => s !== '')
-  const head = tLines[0]
-  const tail = tLines[tLines.length - 1]
-  if (tLines.length >= 2 && head !== undefined && tail !== undefined) {
-    const lLines = text.split('\n')
-    const hi = lLines.findIndex((s) => s.trim() === head)
-    const ti = lLines.findIndex((s, i) => i > hi && s.trim() === tail)
-    if (hi >= 0 && ti > hi) {
-      console.warn(`[dsh-webin] 正文里混进了思考（${tag}），已剔除（逐行命中）`, { from: hi, to: ti })
-      return [...lLines.slice(0, hi), ...lLines.slice(ti + 1)].join('\n').trim()
-    }
-  }
-  return text
-}
-
 const clearPending = () => {
         pendingJobRef.current = undefined
         pendingSinceRef.current = 0
@@ -3075,7 +2761,7 @@ const EARLY_GIVE_UP_MS = 120_000
                     method: 'PUT',
                     headers: { 'content-type': 'application/json' },
                     body: JSON.stringify({
-                      error: `captcha: 页面弹出验证墙（${note}）—— 消息没有进入对话，请在「网页版对话」标签里人工完成验证，然后重新发送`,
+                       error: `captcha: 页面弹出验证墙（${note}）—— 消息没有进入对话，请在网页版浮窗里人工完成验证，然后重新发送`,
                     }),
                   })
                   return
@@ -3645,7 +3331,7 @@ const EARLY_GIVE_UP_MS = 120_000
                     ? lastClean
                     : `⚠️ **本次回复不完整**：${incompleteReason}。\n` +
                       `已自动重试 ${RETRY_MAX} 次仍未成功，以下内容可能被截断（例如工具调用断在半句）。\n` +
-                      `建议：稍等片刻后重新发送，或在「网页版对话」标签里点「继续生成」。\n\n---\n\n` +
+                      `建议：稍等片刻后重新发送，或在网页版浮窗里点「继续生成」。\n\n---\n\n` +
                       lastClean
                 const chatUrlRaw = await execJs<string>(el, 'location.href', 8_000)
                 const chatUrl = chatUrlRaw === EXEC_TIMEOUT ? '' : String(chatUrlRaw)
@@ -3684,7 +3370,7 @@ const EARLY_GIVE_UP_MS = 120_000
                     body: JSON.stringify({
                       error:
                         `网页版对话已掉线到登录页（${chatUrl}），本轮回复不可信。` +
-                        '请在「网页版对话」标签里重新登录后重发。',
+                        '请在网页版浮窗里重新登录后重发。',
                       ...(chatUrl === '' ? {} : { chatUrl }),
                     }),
                   })
@@ -3812,8 +3498,7 @@ const EARLY_GIVE_UP_MS = 120_000
          * 任务 —— 用户实测：「换了几个 dsh 窗口聊天，发现全都是在网页版的
          * 同一个会话窗口」。
          *
-         * `sessionIdRef` 由 `LdwPlaceholder`（挂 `conversation.view`）从
-         * DSH 给的 standardProps 写入 —— 是**官方 prop**，不是猜的。
+          * 已移除 `conversation.view` 后 `sessionIdRef` 保持为空；host 按平台派发。
          *
          * ⚠️ 没拿到时不带这个参数（host 退回按平台派发），
          * 而不是拿一个空串去匹配 —— 那会导致谁也领不到活。
@@ -4060,7 +3745,7 @@ const EARLY_GIVE_UP_MS = 120_000
                 error:
                   '读不到网页当前内容（基线抓取失败），本轮**没有发送**：' +
                   '避免把页面上的历史回复误当成本轮结果。' +
-                  '请在「网页版对话」标签里确认页面已正常加载后重发。',
+                  '请在网页版浮窗里确认页面已正常加载后重发。',
               }),
             })
             return
@@ -4571,83 +4256,6 @@ const EARLY_GIVE_UP_MS = 120_000
   }, [ready, provider.id])
 
   /**
-   * 贴到占位符上。
-   *
-   * ⚠️ 这里**只改坐标，不动 DOM 结构** —— webview 节点在整棵树里位置恒定，
-   * 否则 Electron 会重新加载 guest。
-   *
-   * 标签切走时 `rect` 变 null：把宿主移出视口并 `visibility:hidden`。
-   * **不用 `display:none`** —— 那会让 webview 停止布局，某些情况下触发 guest 重排。
-   */
-  const visible = mode === 'float' || (mode === 'tab' && rect !== null && rect.visible)
-  /** 自校正要对齐的目标：标签矩形或浮窗矩形；不可见时为 null。 */
-  const target: TabRect | null = mode === 'float' ? floatRect : mode === 'tab' ? rect : null
-
-  /**
-   * 把收起状态**作用到 DSH 的输入区**上。
-   *
-   * ⚠️ 关键条件 `composerHidden && visible`：只在「网页版对话」标签**在前台**时
-   * 才隐藏。否则用户收起之后切回普通「对话」标签，会发现自己的输入框也消失了，
-   * 而那时工具条不在视野里 —— 点不回来，等于把界面锁死。
-   *
-   * 切走标签时 `rect` 变 null ⇒ `visible` 变 false ⇒ 规则被摘掉，输入框自动回来；
-   * 切回来再摘掉。用户的选择仍然记在 localStorage 里，所以来回切是稳定的。
-   */
-  useEffect(() => {
-    /**
-     * ⭐ 浮窗模式**不隐藏**输入框（Serein 拍板）：浮窗本来就是「一边看网页一边和 DSH 对话」，
-     * 把输入框藏掉就本末倒置了。所以多一个 `mode === 'tab'` 条件。
-     */
-    applyComposerHidden(composerHidden && visible && mode === 'tab')
-  }, [composerHidden, visible, mode])
-
-  /**
-   * 浮窗开着时，用户主动点回「网页版对话」标签 ⇒ 回到标签模式。
-   *
-   * 只认「不可见 → 可见」的**跳变**：刚打开浮窗时标签本来就在前台（占位符一直可见），
-   * 那不是跳变，浮窗保持；启动后的 1.5 秒内也不算（恢复会话时标签自己变可见，
-   * 不能把用户上次记住的浮窗模式冲掉）。
-   */
-  const mountedAtRef = useRef(Date.now())
-  const tabVisibleRef = useRef(false)
-  useEffect(() => {
-    const tabVisible = rect !== null && rect.visible
-    const was = tabVisibleRef.current
-    tabVisibleRef.current = tabVisible
-    if (mode !== 'float' || !tabVisible || was) return
-    if (Date.now() - mountedAtRef.current < 1500) return
-    setMode('tab')
-  }, [mode, rect])
-
-  /**
-   * 标签栏里的「网页版对话」是否收起，由设置项 `hideInactiveTab` 决定。
-   *
-   * ⚠️ 默认**不隐藏**。老实现无条件隐藏非激活标签，用户切回「对话」后
-   * 就再也找不到入口（原话：「切换到对话后，那个网页版对话就看不到了」）——
-   * 他得知道去输入框左边的「+」菜单里翻。隐藏本身是个合理的省地方选项，
-   * 但不该是默认行为。
-   *
-   * 宿主重渲染会换掉 tab 节点，所以除了首帧还要定时重打标记；
-   * 1s 的节奏足够（用户不会在 1s 内被一个多余标签搞糊涂），开销只有一次
-   * querySelectorAll（标签栏里通常 2~5 个按钮）。
-   *
-   * 卸载时摘掉样式：插件被停用后标签栏要恢复原样。
-   */
-  useEffect(() => {
-    applyTabHidden(currentConfig().hideInactiveTab)
-    syncWebinTabMarks()
-    const timer = window.setInterval(() => {
-      /** 设置页改完立刻生效，不用重启。 */
-      applyTabHidden(currentConfig().hideInactiveTab)
-      syncWebinTabMarks()
-    }, 1_000)
-    return () => {
-      window.clearInterval(timer)
-      applyTabHidden(false)
-    }
-  }, [])
-
-  /**
    * 把面板动作暴露给「+」菜单里那条命令贡献。
    *
    * 命令贡献跑在插件作用域（拿不到这个组件的 state），而切平台要改这里的
@@ -4658,7 +4266,8 @@ const EARLY_GIVE_UP_MS = 120_000
     panelBridge = {
       open: (platformId?: string): string => {
         if (platformId !== undefined && platformId !== '') switchPlatform(platformId)
-        return openWebinTab()
+        setMode('float')
+        return ''
       },
       /** 打开浮窗（已是浮窗则无操作）。浮窗不依赖标签在前台，所以没有可失败的动作。 */
       openFloat: (platformId?: string): string => {
@@ -4666,11 +4275,11 @@ const EARLY_GIVE_UP_MS = 120_000
         setMode('float')
         return ''
       },
-      /** 浮窗 ↔ 标签互切；回到标签时要让标签可见，所以返回 openWebinTab 的结果。 */
+      /** 浮窗 ↔ 最小化两态切换。 */
       toggleFloat: (): string => {
         const next = nextMode(modeRef.current, 'toggle')
         setMode(next)
-        return next === 'tab' ? openWebinTab() : ''
+        return ''
       },
       mode: (): WindowMode => modeRef.current,
     }
@@ -4682,8 +4291,7 @@ const EARLY_GIVE_UP_MS = 120_000
   /**
    * 自校正定位。
    *
-   * 期望位置来自占位符的 `getBoundingClientRect()`（**视口坐标**），
-   * 而 `position:fixed` 只在本元素没有 transform 祖先时才严格等于视口坐标。
+   * 目标是浮窗矩形（**视口坐标**），而 `position:fixed` 只在本元素没有 transform 祖先时才严格等于视口坐标。
    * 实测 DSH 的 `shell.overlay` 链路（`ui-layout` 全量 CSS）没有 transform，
    * 但那是**别人代码的前提**，不该由本插件承担。
    *
@@ -4695,7 +4303,7 @@ const EARLY_GIVE_UP_MS = 120_000
    */
   const fixAttemptsRef = useRef(0)
   useLayoutEffect(() => {
-    if (!visible || target === null) {
+    if (!visible) {
       fixAttemptsRef.current = 0
       return
     }
@@ -4714,10 +4322,9 @@ const EARLY_GIVE_UP_MS = 120_000
   })
 
   /**
-   * 宿主的盒子：三种模式都由同一个纯函数算（`hostBoxFor`），自校正偏移 `pos` 照旧叠加。
-   * 标签模式下的隐藏盒与原来一致（800×600 挪出视口）；最小化时保持浮窗尺寸，还原不重排。
+   * 宿主的盒子由同一个纯函数算（`hostBoxFor`）；最小化时保持浮窗尺寸，还原不重排。
    */
-  const box = hostBoxFor(mode, rect, floatRect)
+  const box = hostBoxFor(mode, floatRect)
   const hostStyle = {
     left: `${pos.left + box.left}px`,
     top: `${pos.top + box.top}px`,
@@ -4725,9 +4332,8 @@ const EARLY_GIVE_UP_MS = 120_000
     height: `${box.height}px`,
     visibility: box.visible ? 'visible' : 'hidden',
   }
-  /** 浮窗专属的子元素（标题栏 / 会话抽屉 / 缩放角）只在浮窗模式占位；DOM 节点始终存在。 */
+  /** 浮窗专属的标题栏 / 缩放角只在浮窗模式显示；DOM 节点始终存在。 */
   const floatShown = mode === 'float'
-  const sessionsState = sessionListState(sessions)
 
   /**
    * 栏上的**短状态**（人话，8 字内）。
@@ -4754,7 +4360,7 @@ const EARLY_GIVE_UP_MS = 120_000
       style: hostStyle,
     },
     [
-      /** 标题栏：拖动移动；右侧「回到标签」「最小化」。 */
+      /** 标题栏：拖动移动；右侧仅保留「最小化」。 */
       createElement(
         'div',
         {
@@ -4769,32 +4375,6 @@ const EARLY_GIVE_UP_MS = 120_000
         [
           createElement('span', { className: loggedIn ? 'webin-dot ok' : 'webin-dot', key: 'dot' }),
           createElement('span', { className: 'webin-title-name', key: 'name' }, `${provider.name} · 网页版对话`),
-          /** 「会话」：展开 / 收起右侧的会话抽屉（抽屉盖在网页上，不挤窄网页）。 */
-          createElement(
-            'button',
-            {
-              className: drawerOpen ? 'webin-act webin-act-primary' : 'webin-act',
-              key: 'drawer',
-              title: drawerOpen ? '收起会话列表' : '展开会话列表（盖在网页右侧，不挤窄网页）',
-              'aria-expanded': drawerOpen,
-              onClick: () => setDrawerOpen((prev) => nextDrawerOpen(prev, 'toggle')),
-            },
-            '会话',
-          ),
-          createElement(
-            'button',
-            {
-              className: 'webin-act',
-              key: 'tab',
-              title: '关闭浮窗，回到「网页版对话」标签',
-              onClick: () => {
-                setMode('tab')
-                const err = openWebinTab()
-                if (err !== '') console.warn('[dsh-webin] 回到标签页失败', err)
-              },
-            },
-            '回到标签',
-          ),
           createElement(
             'button',
             {
@@ -4811,8 +4391,8 @@ const EARLY_GIVE_UP_MS = 120_000
         // 第二版浮窗去掉了常驻的左平台栏（平台切换用工具条上的下拉，登录态看工具条上的徽标），
         // 网页区因此占满整个浮窗宽度 —— 用户反馈第一版「字体大、UI 挤在一起，没法有效阅读」。
         // ⚠️ 中栏：下面这组子节点（工具条 / 未登录提示 / guest / 状态层）就是原来宿主的直接子节点，
-        //    只是多包了两层（body → center）。**三种模式下这棵树的结构都不变**，所以 guest 不会重载；
-        //    标签模式下标题栏与抽屉 display:none，中栏铺满，观感与改动前一致。
+        //    只是多包了两层（body → center）。**两种模式下这棵树的结构都不变**，所以 guest 不会重载；
+        //    最小化时标题栏隐藏，网页容器移出视口但不会卸载。
         createElement('div', { className: 'webin-center', key: 'center' }, [
       createElement('div', { className: 'webin-bar', key: 'bar' }, [
         /**
@@ -5040,29 +4620,6 @@ const EARLY_GIVE_UP_MS = 120_000
           },
           '浮窗',
         ),
-        /**
-         * 收起 / 弹出 DSH 的输入框。
-         *
-         * 放在动作组最后：它调的是**宿主界面**，不是网页版对话本身，
-         * 和「新对话 / 诊断 / 刷新」不是一个层级，但也不能藏进 ⋯
-         * —— 收起之后用户唯一能找回它的入口就是这个按钮。
-         */
-        createElement(
-          'button',
-          {
-            className: 'webin-act',
-            key: 'h',
-            title: composerHidden
-              ? '把 DSH 自己的输入框弹回来（当前只在其他标签里可见）'
-              : '收起下方 DSH 自己的输入框，把高度让给网页版对话（切到其他标签会自动恢复）',
-            onClick: () => {
-              const next = !composerHidden
-              setComposerHidden(next)
-              writeComposerHidden(next)
-            },
-          },
-          composerHidden ? '弹出对话栏' : '收起对话栏',
-        ),
       ]),
       // webview 的挂载容器：React 只渲染这个空 div，guest 由 effect 里 appendChild 放进来。
       // ⚠️ 必须始终存在于树里（即使还没 ready）—— 容器一旦被 React 卸载重建，
@@ -5095,145 +4652,6 @@ const EARLY_GIVE_UP_MS = 120_000
             `【最后一条抓取】${lastReply.slice(0, 400)}${lastReply.length > 400 ? '…' : ''}`,
           ),
         ]),
-        /** 会话抽屉：当前平台的会话列表（只展示 + 可写备注；点条目不会跳转）。
- *  浮窗专属、默认收起；展开时盖在网页右侧（absolute），网页宽度不变。 */
-        createElement(
-          'div',
-          {
-            className: 'webin-drawer',
-            key: 'drawer',
-            style: { display: floatShown && drawerOpen ? 'flex' : 'none', width: DRAWER_WIDTH },
-          },
-          [
-            createElement(
-              'div',
-              { className: 'webin-drawer-h', key: 'h' },
-              createElement(
-                'span',
-                { key: 'label' },
-                sessionsState === 'list' ? `会话（${sessions.rows.length}）` : '会话',
-              ),
-              createElement('span', { className: 'webin-spacer', key: 'spacer' }),
-              createElement(
-                'button',
-                {
-                  className: 'webin-act',
-                  key: 'refresh-web',
-                  title: '刷新当前网页自带的会话列表',
-                  onClick: () => void loadWebSessions(platformId),
-                },
-                '刷新',
-              ),
-              createElement(
-                'button',
-                {
-                  className: 'webin-act',
-                  key: 'close',
-                  title: '收起会话列表（标题栏的「会话」可以再展开）',
-                  onClick: () => setDrawerOpen(false),
-                },
-                '收起',
-              ),
-            ),
-            createElement(
-              'div',
-              { className: 'webin-drawer-h', key: 'web-h' },
-              '网页会话',
-            ),
-            ...(webSessions.platform === platformId && webSessions.loading
-              ? [createElement('div', { className: 'webin-empty', key: 'web-loading' }, '读取网页会话…')]
-              : webSessions.platform === platformId && webSessions.error !== ''
-                ? [createElement('div', { className: 'webin-empty', key: 'web-error' }, webSessions.error)]
-                : webSessions.platform === platformId
-                  ? webSessions.rows.map((row) =>
-                      createElement('button', {
-                        className: 'webin-sess webin-web-sess',
-                        key: `web-${row.id}-${row.url}`,
-                        title: row.url,
-                        onClick: () => {
-                          const el = hostRef.current?.querySelector('webview') as GuestElement | null
-                          if (el !== null) void element_loadURL(el, row.url).catch(() => undefined)
-                        },
-                      }, row.title),
-                    )
-                  : [createElement('div', { className: 'webin-empty', key: 'web-unloaded' }, '展开后读取网页自带会话')]),
-            createElement(
-              'div',
-              { className: 'webin-drawer-h', key: 'dsh-h' },
-              'DSH 路由会话',
-            ),
-            ...(sessionsState === 'loading'
-              ? [createElement('div', { className: 'webin-empty', key: 'loading' }, '读取中…')]
-              : sessionsState === 'error'
-                ? [createElement('div', { className: 'webin-empty', key: 'error' }, `读取失败：${sessions.error}`)]
-                : sessionsState === 'empty'
-                  ? [
-                      createElement(
-                        'div',
-                        { className: 'webin-empty', key: 'empty' },
-                        '这个平台还没有会话记录。',
-                        createElement('br'),
-                        '这里只记录「经 DSH 发出」的对话：在 DSH 里选网页版模型发过一轮后才会出现。',
-                        createElement('br'),
-                        '直接在网页里聊的对话不会记进来，所以现在还没有备注框。',
-                      ),
-                    ]
-                  : sessions.rows.map((row) =>
-                      createElement('div', { className: 'webin-sess', key: row.key }, [
-                        createElement('div', { className: 'webin-sess-key', key: 'k', title: row.key }, displaySessionKey(row.key)),
-                        createElement(
-                          'div',
-                          { className: 'webin-sess-meta', key: 'm' },
-                          createElement('span', { key: 't' }, formatSessionTime(row.lastAt)),
-                          createElement('span', { key: 'n' }, `已发 ${row.sentCount} 条`),
-                        ),
-                        createElement(
-                          'div',
-                          {
-                            className: 'webin-sess-meta',
-                            key: 'u',
-                            title: row.chatUrl,
-                            style: row.chatUrl === '' ? { opacity: 0.6 } : undefined,
-                          },
-                          row.chatUrl === '' ? '未绑定网页对话' : shortUrl(row.chatUrl),
-                        ),
-                        createElement(
-                          'div',
-                          { className: 'webin-sess-note', key: 'note' },
-                          createElement('input', {
-                            maxLength: NOTE_MAX_LENGTH,
-                            placeholder: '加备注…',
-                            value: noteDraft[row.key] ?? row.note,
-                            title: '会话备注：只写在本地的会话映射文件里，回车或失焦保存，清空即删除',
-                            onChange: (e: { target: { value: string } }) =>
-                              setNoteDraft((prev) => ({ ...prev, [row.key]: e.target.value })),
-                            onBlur: () => {
-                              const draft = noteDraft[row.key]
-                              if (draft !== undefined && draft.trim() !== row.note) void saveNote(row.key, draft)
-                            },
-                            onKeyDown: (e: { key: string; preventDefault(): void }) => {
-                              if (e.key !== 'Enter') return
-                              e.preventDefault()
-                              const draft = noteDraft[row.key]
-                              if (draft !== undefined && draft.trim() !== row.note) void saveNote(row.key, draft)
-                            },
-                          }),
-                        ),
-                        noteError[row.key] === undefined
-                          ? null
-                          : createElement(
-                              'div',
-                              {
-                                className: 'webin-sess-meta',
-                                key: 'err',
-                                style: { color: 'var(--dsw-alias-state-error-primary)' },
-                              },
-                              `保存失败：${noteError[row.key]}`,
-                            ),
-                      ]),
-                    )),
-          ],
-        ),
       ]),
       /** 右下角缩放柄。 */
       createElement('div', {
@@ -5255,28 +4673,19 @@ const EARLY_GIVE_UP_MS = 120_000
       createElement(
         'button',
         {
-          className: 'webin-avatar',
+          className: mode === 'minimized' ? 'webin-avatar webin-avatar-minimized' : 'webin-avatar',
           key: 'avatar',
           style: { display: 'block' },
-          title:
-            mode === 'minimized'
-              ? `${provider.name} · 最小化（点击切到浮窗）`
-              : mode === 'float'
-                ? `${provider.name} · 浮窗（点击切到标签页）`
-                : `${provider.name} · 标签页（点击切到最小化）`,
+          title: mode === 'minimized'
+            ? `${provider.name} · 最小化状态（点击还原浮窗）`
+            : `${provider.name} · 浮窗状态（点击最小化）`,
           'aria-label':
             mode === 'minimized'
-              ? '最小化状态，下一步切到浮窗'
-              : mode === 'float'
-                ? '浮窗状态，下一步切到标签页'
-                : '标签页状态，下一步切到最小化',
+              ? '最小化状态，下一步还原浮窗'
+              : '浮窗状态，下一步最小化',
           onClick: () => {
             const next = nextCycleMode(modeRef.current)
             setMode(next)
-            if (next === 'tab') {
-              const err = openWebinTab()
-              if (err !== '') console.warn('[dsh-webin] 浮窗循环切到标签页失败', err)
-            }
           },
         },
         provider.name.slice(0, 1),
@@ -5286,10 +4695,10 @@ const EARLY_GIVE_UP_MS = 120_000
 }
 
 /**
- * LDW **占位符**：留在 `conversation.view` 里（就是用户要的那个红框位置）。
+ * LDW 宿主：留在 `shell.overlay`，独立浮窗常驻显示。
  *
  * 它自己不含 webview —— 只负责量出自己的矩形并广播给常驻宿主。
- * 组件被卸载（切标签）时把矩形置 null，宿主随即移出视口，**但 guest 不受影响**。
+ * 组件卸载时把矩形置 null，宿主随即移出视口，**但 guest 不受影响**。
  */
 /**
  * ## LDW 设置页（`settings.section`）
@@ -5315,30 +4724,8 @@ const EARLY_GIVE_UP_MS = 120_000
 const LDW_API = '/dsh-webin/api'
 
 /**
- * 视图 / 入口的**显示名**。
- *
- * 用户 (m01678)：「标签名改为贴切的中文解释」——「LDW」是内部代号
- * （Local Desktop Web），摆在标签栏里对用户零信息量。标签栏位置很紧，
- * 所以取 5 个字：「网页版对话」（就是打开别家 AI 的网页聊天窗口）。
- *
- * ⚠️ 这个值同时被 **DOM 文本匹配**用到（切标签 / 找设置分区），
- * 改名后仍然兼容旧代号 —— 见 `isViewLabel()`。
- */
-const VIEW_NAME = '网页版对话'
-
 /** 设置页导航行的显示名（比标签多两个字，和面板区分开）。 */
 const SETTINGS_NAME = '网页版对话设置'
-
-/**
- * 标签 / 设置行的文本匹配：**新中文名和旧代号都认**。
- *
- * 为什么两个都认：标签是宿主动态渲染的，用户可能还开着改名前渲染的旧标签；
- * 文档、公告里也仍可能写 LDW。只认一个会让「去登录」按钮偶发失效。
- */
-function isViewLabel(raw: string): boolean {
-  const text = String(raw ?? '').trim().toUpperCase()
-  return text.includes(VIEW_NAME) || text.includes(SETTINGS_NAME) || text.includes('LDW')
-}
 
 /**
  * 发送方式 → 人话。
@@ -5353,58 +4740,6 @@ function howText(how: string): string {
   if (how === 'ctrl-enter' || how === 'ctrlenter') return 'Ctrl+Enter'
   if (how === '' || how === '?' || how === undefined) return '已发出'
   return how
-}
-
-/**
- * DSH 自己那个输入框（composer）的显示开关。
- *
- * ## 为什么要它
- *
- * 打开「网页版对话」标签后页面上有**两套输入框**：上面是别家的网页版聊天窗，
- * 下面是 DSH 自己的 composer。两套并排时，用户分不清「这句话会发到哪」，
- * 而且那条 composer（输入卡 + 权限/模型行 + 状态行）实测占掉约 130px，
- * 正是网页版对话最需要的高度。
- *
- * ## 为什么不用宿主开关
- *
- * 宿主没有这个能力：`@deepseek-ai/dsh-client-ui-conversation` 的
- * `ConversationRoot` 只有布局变量（--dsh-composer-height / -side-clearance），
- * `conversation.composer` 是个 slot（拿它替换会把真实聊天一起换掉），
- * 没有 collapse / hide 之类的选项，快捷键里也没有。
- *
- * ## 为什么用 `<style>` 而不是给元素加 class
- *
- * composer 由宿主 React 渲染，它一重渲染就会把我们加的 class 洗掉；
- * `<style>` 挂在 head 上，规则一直在。而且只按 **data 属性**选：
- *
- *   - `div[data-composer-seat][data-conversation-region="composer"]` —— 整个输入区
- *   - `span[data-composer-stat]` —— 状态行里的轮次/速度/缓存 pill
- *
- * 宿主的类名是 CSS Modules 的 hash（`an3WzG_composerSeat`），每次改版都会变，
- * 那两个 data 属性才是稳定契约。
- */
-const COMPOSER_HIDE_KEY = 'dsh-webin:hide-composer'
-
-/** `<style>` 的 id：靠它判断「已经装过 / 该摘掉」。 */
-const COMPOSER_HIDE_STYLE_ID = 'dsh-webin-hide-composer'
-
-/** 读用户上次的选择。localStorage 可能抛（隐私模式 / 异常），一律当「不收起」。 */
-function readComposerHidden(): boolean {
-  try {
-    return window.localStorage.getItem(COMPOSER_HIDE_KEY) === '1'
-  } catch {
-    return false
-  }
-}
-
-/** 记住选择。存不住不影响本次会话，所以静默吞掉异常。 */
-function writeComposerHidden(hidden: boolean): void {
-  try {
-    if (hidden) window.localStorage.setItem(COMPOSER_HIDE_KEY, '1')
-    else window.localStorage.removeItem(COMPOSER_HIDE_KEY)
-  } catch {
-    /* 隐私模式：只是记不住，行为仍然生效 */
-  }
 }
 
 /** 记住「面板上次驱动的是哪个平台」。 */
@@ -5438,125 +4773,6 @@ function writePlatformId(id: string): void {
 }
 
 /**
- * 开 / 关 DSH 的输入区。
- *
- * 幂等：反复调用只保证「装着」或「没有」，重复调用不会堆出多条规则。
- */
-function applyComposerHidden(hidden: boolean): void {
-  if (typeof document === 'undefined') return
-  const existing = document.getElementById(COMPOSER_HIDE_STYLE_ID)
-  if (!hidden) {
-    if (existing !== null) existing.remove()
-    return
-  }
-  if (existing !== null) return
-  const style = document.createElement('style')
-  style.id = COMPOSER_HIDE_STYLE_ID
-  style.textContent =
-    '[data-composer-seat]{display:none !important}' +
-    '[data-composer-stat]{display:none !important}'
-  document.head.appendChild(style)
-}
-
-/**
- * ---- 「网页版对话」标签平时收起，靠输入框左边的按钮呼出 ----
- *
- * 用户 (m02344)：「平时隐藏标签页，在 dsh 的对话窗口加一个按钮呼出对应网页的标签页」。
- *
- * ## 为什么只能藏、不能注销
- *
- * 标签是宿主按 conversation.view slot 条目自动生成的：
- *
- *     showTabs = !hideChrome && tabs.length > 1
- *     visibleTabs.map(viewTab => <button role="tab" onClick={() => selectView(viewTab.id)} />)
- *
- * 宿主没有「隐藏某个 view 的标签」这种注册选项，而且标签栏本身要求**多于一个视图**
- * —— 注销条目会把整条标签栏带走（连「对话」也没有），那不是用户要的。
- * 所以：条目照注册，用 CSS 把**非激活**的网页版标签藏起来，激活时才显示
- * （用户仍能从标签栏点回「对话」，也看得见自己在哪一栏）。
- *
- * ## 为什么「呼出」是点 DOM 而不是调 API
- *
- * 切视图的 selectView 是宿主内部 hook，插件拿不到（conversation.input.left 是
- * list slot，收到的是通用 props，没有 openView）。真实可用的路径就是**点那个
- * button[role="tab"]** —— 它是真按钮，React 的 onClick 就是 selectView(id)。
- * 并且 HTMLElement.click() 对 display:none 的元素同样派发事件，
- * 所以「藏起来」和「程序点它」不冲突。
- *
- * 选中态是宿主的 aria-selected：这里不改它，只照着它打标记。
- */
-const TAB_MARK_ATTR = 'data-dsh-webin-tab'
-
-/** 标记「这一栏就是网页版对话」，并照 aria-selected 记下是否激活。 */
-const TAB_ACTIVE_ATTR = 'data-dsh-webin-tab-active'
-
-/** 藏标签的 style 元素 id：靠它判断「已经装过 / 该摘掉」。 */
-const TAB_HIDE_STYLE_ID = 'dsh-webin-hide-tab'
-
-/** 当前页面会话标签栏里的所有 tab 按钮（没会话时是空数组）。 */
-function conversationTabButtons(): HTMLElement[] {
-  if (typeof document === 'undefined') return []
-  const strip = document.querySelector('[data-conversation-tabs]')
-  if (strip === null) return []
-  return Array.prototype.slice.call(strip.querySelectorAll('button[role="tab"]')) as HTMLElement[]
-}
-
-/**
- * 同步标记：给网页版那一栏打属性，非激活的由 CSS 藏掉。
- *
- * 每轮都跑（定时 + 点击后手动），因为宿主重渲染可能换掉 DOM 节点。
- */
-function syncWebinTabMarks(): boolean {
-  const tabs = conversationTabButtons()
-  let found = false
-  for (const tab of tabs) {
-    const hit = isViewLabel(tab.textContent ?? '')
-    if (hit) {
-      found = true
-      tab.setAttribute(TAB_MARK_ATTR, '1')
-      tab.setAttribute(TAB_ACTIVE_ATTR, tab.getAttribute('aria-selected') === 'true' ? 'true' : 'false')
-    } else if (tab.hasAttribute(TAB_MARK_ATTR)) {
-      tab.removeAttribute(TAB_MARK_ATTR)
-      tab.removeAttribute(TAB_ACTIVE_ATTR)
-    }
-  }
-  return found
-}
-
-/** 装 / 摘「藏非激活网页版标签」的样式。 */
-function applyTabHidden(hidden: boolean): void {
-  if (typeof document === 'undefined') return
-  const existing = document.getElementById(TAB_HIDE_STYLE_ID)
-  if (!hidden) {
-    if (existing !== null) existing.remove()
-    return
-  }
-  if (existing !== null) return
-  const style = document.createElement('style')
-  style.id = TAB_HIDE_STYLE_ID
-  style.textContent =
-    '[' + TAB_MARK_ATTR + '="1"][' + TAB_ACTIVE_ATTR + '="false"]{display:none !important}'
-  document.head.appendChild(style)
-}
-
-/**
- * 把「网页版对话」标签切到前台（真正的点击在 `switchToLdwView()` 里）。
- *
- * 先显式打上激活标记再点：否则 CSS 还把它藏着，视觉上会出现
- * 「点了没反应，一秒后才跳」的错觉。
- *
- * 返回空串表示成功，否则是**一句人话**说明卡在哪（不静默失败）。
- */
-function openWebinTab(): string {
-  const tabs = conversationTabButtons()
-  const target = tabs.filter((tab) => isViewLabel(tab.textContent ?? ''))[0]
-  if (target !== undefined) target.setAttribute(TAB_ACTIVE_ATTR, 'true')
-  const err = switchToLdwView()
-  syncWebinTabMarks()
-  return err
-}
-
-/**
  * ## 「+」菜单里的入口（宿主 commandUi 的客户端命令贡献）
  *
  * 用户问过：能不能把「网页版对话」挪进输入框那个加号里，并且加上各平台 / 各模型的选项。
@@ -5571,7 +4787,7 @@ function openWebinTab(): string {
  * - ui.kind === 'popupSelect'：点下去弹二级列表 —— 用它列平台 / 模型。
  *
  * 所以这里只注册一条贡献 webin：二级列表里既有「打开网页版对话」，也有每个平台、
- * 以及每个平台下的每个模型。点哪条就把面板切到对应平台并打开标签。
+ * 以及每个平台下的每个模型。点哪条就把面板切到对应平台并打开浮窗。
  */
 interface WebinMenuRow {
   id: string
@@ -5581,12 +4797,12 @@ interface WebinMenuRow {
   group?: { name: string; label: string }
 }
 
-/** 面板动作桥：命令贡献跑在插件作用域，真正切平台 / 开标签在 LdwHost 里。 */
+/** 面板动作桥：命令贡献跑在插件作用域，真正切平台 / 开浮窗在 LdwHost 里。 */
 interface PanelBridge {
   open(platformId?: string): string
   /** 打开浮窗（已是浮窗则无操作）。 */
   openFloat(platformId?: string): string
-  /** 浮窗 ↔ 标签互切；回到标签时返回 openWebinTab 的结果。 */
+  /** 浮窗 ↔ 最小化切换。 */
   toggleFloat(): string
   /** 当前模式。 */
   mode(): WindowMode
@@ -5597,41 +4813,37 @@ let panelBridge: PanelBridge | null = null
 /**
  * 让「+」菜单里的行去动面板。
  *
- * 失败时顺手退回「网页版对话设置」分区（那里能登录、能换平台），并打印原因，不静默失败。
+ * 面板还没挂载时给出设置页入口反馈，不静默失败。
  */
 function openPanelFromMenu(platformId?: string): string {
   if (panelBridge === null) {
-    return '「网页版对话」面板还没挂载 —— 先在任意会话里打开一次这个标签，再点这里'
+    return '「网页版对话」面板还没挂载 —— 先进入任意 DSH 会话，再点这里'
   }
-  const err = panelBridge.open(platformId)
-  if (err === '') return ''
-  const fallback = openSettingsAtLdwSection()
-  console.warn('[dsh-webin] 打开「网页版对话」失败', err, fallback === '' ? '（已退回设置页）' : fallback)
-  return err
+  return panelBridge.open(platformId)
 }
 
 /** 「+」菜单里的「打开浮窗 / 收起浮窗」：面板没挂载时说清楚，不静默失败。 */
 function toggleFloatFromMenu(): string {
   if (panelBridge === null) {
-    return '「网页版对话」面板还没挂载 —— 先在任意会话里打开一次这个标签，再点这里'
+    return '「网页版对话」面板还没挂载 —— 先进入任意 DSH 会话，再点这里'
   }
   return panelBridge.toggleFloat()
 }
 
-/** 二级列表的行：当前平台 -> 各平台 -> 各平台下的模型。 */
+/** 二级列表的行：打开浮窗 -> 各平台 -> 各平台下的模型。 */
 function webinMenuRows(): WebinMenuRow[] {
   const current = readPlatformId()
   const providers = registryRef.current.all()
   const rows: WebinMenuRow[] = [{
     id: 'open',
-    label: '打开网页版对话',
+    label: '打开网页版对话浮窗',
     detail: '当前平台：' + (registryRef.current.get(current)?.name ?? current),
   }]
-  /** 浮窗开关：标签文字跟着当前模式变（读的是记在 localStorage 里的模式）。 */
+  /** 浮窗开关：标签文字跟着当前两态变化。 */
   const floatMode = readFloatMode()
   rows.push({
     id: 'float',
-    label: floatMode === 'float' ? '收起浮窗（回到标签页）' : floatMode === 'minimized' ? '还原浮窗' : '打开浮窗',
+    label: floatMode === 'float' ? '最小化浮窗' : '还原浮窗',
     detail: '独立小窗：不遮挡 DSH 输入框，可拖动、可缩放',
   })
   const platformGroup = { name: 'webin-platform', label: '网页版对话 · 换平台' }
@@ -5685,7 +4897,7 @@ async function selectWebinModel(
   }
 }
 
-/** 「+」菜单里点了一行：切平台 -> 打开标签；模型行额外尝试切 DSH 会话模型。 */
+/** 「+」菜单里点了一行：切平台 -> 打开浮窗；模型行额外尝试切 DSH 会话模型。 */
 function pickWebinMenuRow(option: { id?: unknown }, session: unknown, modelDirectories: unknown): void {
   const id = String(option?.id ?? '')
   if (id === '' || id === 'open') {
@@ -5818,7 +5030,7 @@ const FIELD_GROUPS: { title: string; note: string; fields: FieldSpec[] }[] = [
        *
        * 这一项就是用户说的「DSH 对话窗口里的模型选择选项」的总闸：默认 `false`，
        * host 侧 `listModels()` 直接返回空清单 ⇒ DSH 的模型选择器里**看不到**网页版模型，
-       * 网页版只通过「网页版对话」标签使用。需要把网页版当模型跑时在这里打开。
+        * 网页版只通过浮窗使用。需要把网页版当模型跑时在这里打开。
        *
        * （m02087 曾被误注释成「连开关一起删掉」，已恢复；真正控制显隐的是这里的
        * `exposeModelsInPicker`，不是面板 bar 上的平台下拉。）
@@ -5827,18 +5039,7 @@ const FIELD_GROUPS: { title: string; note: string; fields: FieldSpec[] }[] = [
         key: 'exposeModelsInPicker',
         label: '在模型选择器里显示网页版模型',
         bool: true,
-        hint: '默认关：模型选择器里不列网页版模型，只用「网页版对话」标签打开网页聊天；打开后才会把网页版当模型用。',
-      },
-      /**
-       * 切走后是否隐藏标签。默认关 —— 老实现无条件隐藏，用户切回「对话」
-       * 就找不到「网页版对话」标签了（他原话：「切换到对话后，那个网页版
-       * 对话就看不到了」）。想省地方的用户可以自己打开。
-       */
-      {
-        key: 'hideInactiveTab',
-        label: '切走后隐藏「网页版对话」标签',
-        bool: true,
-        hint: '默认关：标签一直显示，切回「对话」后还能点回来。打开后切走即收起，需要从输入框左边的「+」菜单重新打开。',
+        hint: '默认关：模型选择器里不列网页版模型，只用浮窗打开网页聊天；打开后才会把网页版当模型用。',
       },
       {
         key: 'userOnly',
@@ -6508,7 +5709,7 @@ export function LdwSettings(): unknown {
         createElement(
           'span',
           { className: 'ldw-sec-hint' },
-          '切到「网页版对话」标签就能打开浏览器窗口并登录',
+          '点「去登录」会在浮窗里打开对应平台网页',
         ),
       ),
       cards.length > 0
@@ -6548,8 +5749,7 @@ export function LdwSettings(): unknown {
         /**
          * 每个平台一行：状态 + 「去登录」。
          *
-         * 「去登录」= 切到 LDW 标签（浏览器在那里）。那是**唯一**能真正
-         * 完成登录的地方 —— 登录要在真实页面上输账号密码。
+         * 「去登录」= 打开浮窗并切换到对应平台。登录要在真实页面上输账号密码。
          */
         ...state.providers.map((p) => {
           const isLogged = state.loggedInPlatforms.includes(p.id)
@@ -6623,7 +5823,7 @@ export function LdwSettings(): unknown {
           { className: 'ldw-note' },
           state.loggedInPlatforms.length > 0
             ? '已登录的平台可以直接用 —— 不需要再点任何按钮。需要查看页面状态或退出登录时，点「打开」。'
-            : '点了「去登录」会切到本插件的浏览器视图 —— 在那里完成网页版登录。登录态会自动保存，重启 DSH 后仍有效。',
+            : '点了「去登录」会在浮窗里打开对应平台网页 —— 在那里完成网页版登录。登录态会自动保存，重启 DSH 后仍有效。',
         ),
       ),
     ),
@@ -6709,252 +5909,10 @@ function row(label: string, value: string): unknown {
   )
 }
 
-/**
- * 切到本插件的浏览器视图（`conversation.view` id=`ldw`）。
- *
- * ## 为什么靠「点标签按钮」而不是调 API
- *
- * 切视图的 `selectView` 是 **session header** 的注入属性，既不在
- * `conversation.input.left` 也不在 `settings.section` 的 standardProps 里
- * （实测查过两个 slot 的契约）。硬拿不到的东西就别硬拿 —— 直接点 DSH
- * 自己渲染的那个标签按钮，与我们操作网页版的思路一致（不设计协议，
- * 操作界面）。
- *
- * ## 三条路依次尝试（从最精确到最宽泛）
- *
- *   1. `[data-conversation-tabs]` 里文本含「网页版对话」的 `button[role=tab]`
- *   2. 全文档里文本含「网页版对话」的 `[role=tab]`（标签栏容器换了也能找到）
- *   3. 侧栏/视图列表里文本含「网页版对话」的可点元素
- *
- * 文本判定统一走 `isViewLabel()`（中文名和旧代号 LDW 都认）。
- *
- * **都必须命中一个真实存在的元素**；找不到就返回原因，
- * 让调用方显示出来 —— 不静默失败、不假装成功。
- *
- * @returns 空串表示成功；否则是**具体**的失败原因
- */
-function switchToLdwView(): string {
-  try {
-    /** 候选：先精确（标签栏内），再宽泛（全文档 role=tab），最后兜底。 */
-    const scopes: { root: ParentNode; selector: string }[] = [
-      { root: document, selector: '[data-conversation-tabs] button[role="tab"]' },
-      { root: document, selector: '[role="tab"]' },
-      { root: document, selector: 'button, a' },
-    ]
-    for (const { root, selector } of scopes) {
-      const candidates = root.querySelectorAll(selector)
-      for (let i = 0; i < candidates.length; i += 1) {
-        const el = candidates[i] as HTMLElement
-        const text = String(el.textContent ?? '').trim().toUpperCase()
-        if (!isViewLabel(text)) continue
-        el.click()
-        return ''
-      }
-    }
-    return '页面上没有「网页版对话」标签 —— 先发一条消息让会话建立，标签栏才会出现'
-  } catch (error) {
-    return `切换失败：${(error as Error)?.message ?? String(error)}`
-  }
-}
-
-/** 设置页里「去登录」用的跳转（带反馈）。 */
+/** 设置页里「去登录」直接切换平台并打开浮窗。 */
 function goToPlatform(platform: string): void {
-  const err = switchToLdwView()
-  if (err !== '') {
-    /** 没标签栏时至少把浏览器视图指出来，不让用户干等。 */
-    console.warn(`[dsh-webin] 切到 ${platform} 的浏览器视图失败：${err}`)
-  }
-}
-
-/** 文本归一化 —— 去空白 + 小写，用于按文字找按钮。 */
-function normText(s: string | null | undefined): string {
-  return String(s ?? '').replace(/\s+/g, '').toLowerCase()
-}
-
-/** 在候选里找文本匹配的可点元素。 */
-function findClickable(root: ParentNode, match: (text: string) => boolean): HTMLElement | null {
-  const els = root.querySelectorAll('button, [role="button"], a')
-  for (let i = 0; i < els.length; i += 1) {
-    const el = els[i] as HTMLElement
-    if (match(normText(el.textContent))) return el
-  }
-  return null
-}
-
-/** 设置模态框元素（DSH 的设置页是 portal 到 body 的 dialog）。 */
-function settingsDialog(): HTMLElement | null {
-  return document.querySelector('[data-shortcut-modal="settings"]')
-}
-
-/**
- * ## 打开设置页并切到 LDW 分区
- *
- * 设置页是 DSH 的**模态对话框** —— `[data-shortcut-modal="settings"]`
- * （`role=dialog` + `aria-modal`，portal 到 `document.body`；实测查过
- * `dsh-client-ui-settings-general` 的 `SettingsRoot`）。
- *
- * 打开它两条路，依次尝试：
- *   1. 点侧栏那个**真实的**设置按钮（按文字找「设置」）
- *   2. 派发 DSH 注册的 `settings.open` 快捷键（Ctrl+, / Ctrl+Alt+,）
- *
- * 打开后点导航里文本含「网页版对话」的那一行 —— 那是我们注册的
- * `settings.section`（id=`ldw`，label=`网页版对话设置`）。
- *
- * 全程走真实 DOM，不设计新协议。**每一步失败都返回具体原因** ——
- * 「找不到对话标签栏」这种笼统提示让人不知道下一步做什么。
- *
- * @returns 空串表示成功；否则是**具体**的失败原因
- */
-function openSettingsAtLdwSection(): string {
-  try {
-    if (settingsDialog() === null) {
-      /** 路子 1：点侧栏真实的设置按钮。 */
-      const trigger =
-        findClickable(document, (t) => t === '设置' || t === 'settings') ??
-        findClickable(document, (t) => t.includes('设置') || t.includes('settings'))
-      if (trigger !== null) trigger.click()
-
-      /**
-       * 路子 2：派发快捷键。
-       *
-       * DSH 注册的默认键：桌面 `primary+Comma`、web `primary+alt+Comma`。
-       * 都试一遍 —— 派发合成事件走的是 DSH 自己的快捷键系统，
-       * 不绕过任何逻辑。
-       */
-      if (settingsDialog() === null) {
-        for (const ev of [
-          { key: ',', code: 'Comma', ctrlKey: true, altKey: true },
-          { key: ',', code: 'Comma', ctrlKey: true, altKey: false },
-          { key: ',', code: 'Comma', metaKey: true, altKey: false },
-        ]) {
-          for (const target of [document, document.body, window]) {
-            target.dispatchEvent(new KeyboardEvent('keydown', { ...ev, bubbles: true, cancelable: true }))
-          }
-          if (settingsDialog() !== null) break
-        }
-      }
-
-      if (settingsDialog() === null) {
-        return trigger === null
-          ? '没找到设置按钮，也没唤出设置页 —— 请手动打开 设置 → 网页版对话设置'
-          : '点了设置按钮但设置页没打开 —— 请手动打开 设置 → 网页版对话设置'
-      }
-    }
-
-    const dialog = settingsDialog()
-    if (dialog === null) return '设置页没打开'
-    const row = findClickable(dialog, (text) => text.includes('ldw') || text.includes(VIEW_NAME))
-    if (row === null) return '设置页里没有「网页版对话设置」分区 —— 插件可能没启用（试试重启 DSH）'
-    row.click()
-    return ''
-  } catch (error) {
-    return `打开设置失败：${(error as Error)?.message ?? String(error)}`
-  }
-}
-
-
-
-
-export function LdwPlaceholder(props?: { sessionId?: string }): unknown {
-  const ref = useRef<HTMLDivElement | null>(null)
-
-  /**
-   * ## ⭐ 上报「我挂在哪个 DSH 会话上」（用户报的「所有窗口都生效」）
-   *
-   * ## 事实（不是猜的）
-   *
-   * `conversation.view` 的 standardProps 里**直接有 `sessionId: SessionId`**
-   * —— 这是 DSH 官方提供的 prop（用 Slots Inspect 查到的
-   * `standardProps` 列表，含 `sessionId`、`useSession`、`useChat` 等）。
-   *
-   * ## 为什么需要
-   *
-   * 早期 `/job/next` 只按平台过滤 ⇒ **任何 DSH 窗口都能领走任何任务**。
-   * 用户实测：「换了几个 dsh 窗口聊天，发现全都是在网页版的同一个会话窗口」、
-   * 「所有窗口都生效」。
-   *
-   * 上报之后，host 派发时能带上目标会话，client 领活时也只领自己的。
-   *
-   * ⚠️ 拿不到 sessionId 时**不报错**（退回按平台派发）—— 那只是不够精确，
-   * 比整个功能坏掉好。
-   */
-  useEffect(() => {
-    const sid = typeof props?.sessionId === 'string' ? props.sessionId.trim() : ''
-    /**
-     * ## ⚠️ 把「实际收到了什么 props」打出来 —— 不猜
-     *
-     * 我按 Slots Inspect 的 `standardProps` 列表认定 `conversation.view`
-     * 会传 `sessionId`。但**契约写着有 ≠ 运行时真的传了** ——
-     * 所以第一次挂载时把**实际收到的 key** 打出来，
-     * 一眼就能确认（而不是靠我推断）。
-     *
-     * 用户要求「不要猜」—— 这就是把推断变成观测。
-     */
-    if (!propsLogged) {
-      propsLogged = true
-      const keys = props === undefined ? [] : Object.keys(props)
-      console.log('[dsh-webin] conversation.view 收到的 props', {
-        keys,
-        sessionId: sid === '' ? '(空)' : sid,
-        hasSessionId: sid !== '',
-      })
-    }
-    if (sid === '') return
-    sessionIdRef.current = sid
-    void fetchJson('/dsh-webin/api/client/session', {
-      method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ sessionId: sid }),
-    }).then((res) => {
-      if (res !== undefined && res.ok) {
-        console.log('[dsh-webin] 已上报会话身份', sid)
-      }
-    })
-  }, [props?.sessionId])
-
-  useEffect(() => {
-    const el = ref.current
-    if (el === null) return
-
-    /**
-     * 量矩形。用 rAF 节流 —— 布局变化（侧栏折叠、窗口缩放、标签切换）都会触发。
-     * 注意：占位符消失时 `getBoundingClientRect()` 仍可能返回旧值，
-     * 所以卸载路径显式 `publishRect(null)`。
-     */
-    let frame = 0
-    const measure = () => {
-      frame = 0
-      const node = ref.current
-      if (node === null) return
-      const r = node.getBoundingClientRect()
-      publishRect({
-        left: r.left,
-        top: r.top,
-        width: r.width,
-        height: r.height,
-        visible: r.width > 0 && r.height > 0,
-      })
-    }
-    const schedule = () => {
-      if (frame !== 0) return
-      frame = window.requestAnimationFrame(measure)
-    }
-
-    measure()
-    window.addEventListener('resize', schedule)
-    const observer = new ResizeObserver(schedule)
-    observer.observe(el)
-
-    return () => {
-      if (frame !== 0) window.cancelAnimationFrame(frame)
-      window.removeEventListener('resize', schedule)
-      observer.disconnect()
-      // 切走 / 换 Session → 宿主移出视口，但 guest 保持存活
-      publishRect(null)
-    }
-  }, [])
-
-  return createElement('div', { className: 'webin-placeholder', ref })
+  const result = panelBridge?.open(platform) ?? '浮窗尚未挂载，请稍后重试'
+  if (result !== '') console.warn(`[dsh-webin] 打开 ${platform} 浮窗失败：${result}`)
 }
 
 export function apply(ctx: {
@@ -7004,23 +5962,6 @@ export function apply(ctx: {
         ),
       ),
     'dsh-webin: persistent host',
-  )
-
-  // ---- 占位符：conversation.view（用户要的红框位置）----
-  ctx.effect(
-    () =>
-      ctx.slots.inject('conversation.view', () =>
-        ctx.slots.register(
-          {
-            name: 'conversation.view',
-            id: 'ldw',
-            order: 20, // chat=0, trajectory=10 → LDW 排第三
-            label: () => VIEW_NAME,
-          },
-          LdwPlaceholder,
-        ),
-      ),
-    'dsh-webin: conversation view',
   )
 
   /**

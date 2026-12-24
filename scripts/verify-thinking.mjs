@@ -583,7 +583,7 @@ console.log('\n[?] ⭐⭐⭐ 思考剔除必须**两条交付路径共用同一�
    */
   const clientSrc = readFileSync(join(ROOT, 'src', 'client', 'index.ts'), 'utf8')
 
-  check('⭐⭐⭐ 有共用的 stripThinkFromText', /const stripThinkFromText = /.test(clientSrc), true)
+  check('⭐⭐⭐ 有共用的 stripThinkFromText', /function stripThinkFromText\(/.test(clientSrc), true)
   check(
     '⭐⭐⭐ hook 路径也调它',
     /stripThinkFromText\(replyRaw/.test(clientSrc),

@@ -4,15 +4,15 @@
  *
  * ## 验证什么
  *
- * 浮窗的界面部分（拖动 / 缩放 / 会话抽屉 / 头像）要真机点，离线能钉住的是它脚下的三块：
+ * 浮窗的界面部分（拖动 / 缩放 / 头像）要真机点，离线能钉住的是它脚下的三块：
  *
  *   1. 纯函数（`src/shared/float-window.ts`，从 lib/index.js 导入）：模式状态机、
- *      浮窗矩形的默认值 / 收边 / 拖动 / 缩放、三种模式下宿主的盒子、备注校验、
- *      会话文件解析、会话抽屉的四种显示状态、抽屉开关、时间与键的可读形式
+ *      浮窗矩形的默认值 / 收边 / 拖动 / 缩放、两种模式下宿主的盒子、备注校验、
+ *      会话文件解析与时间 / 键的可读形式
  *   2. host 接口：`GET /sessions/<platform>`（空态 / 列表 / 坏文件 / 非法平台名）、
  *      `PUT /sessions/<platform>`（写备注 / 清备注 / 各种非法输入 / 会话不存在），
  *      以及**备注能在发送链路的下一次落盘后存活**（跑真实的一轮对话，不是手写文件）
- *   3. 静态：client 产物里有浮窗的样式类与持久化键（第一版的常驻分栏样式已移除）；源码里 guest 容器仍是
+ *   3. 静态：client 产物里有浮窗样式类与持久化键；源码里无会话抽屉或 conversation.view；guest 容器仍是
  *      **无条件渲染**的那一行（它是「切模式不重载网页」的前提）；README 有文档
  *
  * ## 怎么做到不碰用户真实的状态
@@ -83,16 +83,11 @@ const {
   hostBoxFor,
   normalizeNote,
   parseSessionFile,
-  sessionListState,
   normalizeSessionRows,
   formatSessionTime,
   displaySessionKey,
-  drawerStorageValue,
   shortUrl,
   shouldStartDrag,
-  parseDrawerOpen,
-  nextDrawerOpen,
-  DRAWER_WIDTH,
 } = pure
 const pureOk = typeof parseMode === 'function'
 if (!pureOk) {
@@ -145,24 +140,22 @@ const FLOAT = { left: 300, top: 120, width: 900, height: 600 }
 
 // ── [1] 纯函数 ──────────────────────────────────────────────────────────────
 console.log('[1] 模式状态机（parseMode / nextMode）')
-check('没有记录 ⇒ tab（老用户默认不变）', parseMode(null), 'tab')
+check('没有记录 ⇒ 默认浮窗', parseMode(null), 'float')
 check('记录 float ⇒ float', parseMode('float'), 'float')
 check('记录 minimized ⇒ minimized', parseMode('minimized'), 'minimized')
-check('大小写不对 ⇒ tab', parseMode('FLOAT'), 'tab')
-check('非字符串 ⇒ tab', parseMode(42), 'tab')
-check('tab + open-float ⇒ float', nextMode('tab', 'open-float'), 'float')
+check('大小写不对 ⇒ 默认浮窗', parseMode('FLOAT'), 'float')
+check('旧 tab 值 ⇒ 默认浮窗', parseMode('tab'), 'float')
+check('非字符串 ⇒ 默认浮窗', parseMode(42), 'float')
+check('open-float ⇒ float', nextMode('minimized', 'open-float'), 'float')
 check('minimized + open-float ⇒ float', nextMode('minimized', 'open-float'), 'float')
-check('tab + toggle ⇒ float', nextMode('tab', 'toggle'), 'float')
-check('float + toggle ⇒ tab', nextMode('float', 'toggle'), 'tab')
+check('float + toggle ⇒ minimized', nextMode('float', 'toggle'), 'minimized')
 check('minimized + toggle ⇒ float（不回标签）', nextMode('minimized', 'toggle'), 'float')
 check('float + minimize ⇒ minimized', nextMode('float', 'minimize'), 'minimized')
-check('tab + minimize ⇒ tab（标签模式没有「最小化」）', nextMode('tab', 'minimize'), 'tab')
+check('minimized + minimize ⇒ minimized', nextMode('minimized', 'minimize'), 'minimized')
 check('minimized + restore ⇒ float', nextMode('minimized', 'restore'), 'float')
-check('float + back-to-tab ⇒ tab', nextMode('float', 'back-to-tab'), 'tab')
 check('未知动作 ⇒ 保持原模式', nextMode('minimized', 'no-such-action'), 'minimized')
-check('三态循环：最小化 → 浮窗', nextCycleMode('minimized'), 'float')
-check('三态循环：浮窗 → 标签页', nextCycleMode('float'), 'tab')
-check('三态循环：标签页 → 最小化', nextCycleMode('tab'), 'minimized')
+check('两态循环：最小化 → 浮窗', nextCycleMode('minimized'), 'float')
+check('两态循环：浮窗 → 最小化', nextCycleMode('float'), 'minimized')
 
 console.log('[2] 浮窗矩形（默认值 / 收边 / 拖动 / 缩放 / 持久化解析）')
 const def = defaultFloatRect(VP)
@@ -199,19 +192,13 @@ const stored = parseFloatRect(JSON.stringify({ left: 10, top: 20, width: 500, he
 check('合法记录 ⇒ 原样读回', `${stored.left},${stored.top},${stored.width},${stored.height}`, '10,20,500,400')
 check('记录超出视口 ⇒ 读回时收边', parseFloatRect(JSON.stringify({ left: 99999, top: 0, width: 500, height: 400 }), VP).left, 1280 - 96)
 
-console.log('[3] 三种模式下宿主的盒子（hostBoxFor）')
-const TAB = { left: 5, top: 66, width: 700, height: 500, visible: true }
-const boxFloat = hostBoxFor('float', null, FLOAT)
-check('float：不依赖标签占位符，按浮窗矩形显示', `${boxFloat.left},${boxFloat.top},${boxFloat.visible}`, '300,120,true')
-const boxMin = hostBoxFor('minimized', TAB, FLOAT)
+console.log('[3] 两种模式下宿主的盒子（hostBoxFor）')
+const boxFloat = hostBoxFor('float', FLOAT)
+check('float：按浮窗矩形显示', `${boxFloat.left},${boxFloat.top},${boxFloat.visible}`, '300,120,true')
+const boxMin = hostBoxFor('minimized', FLOAT)
 check('minimized：挪出视口', boxMin.left < -9999, true)
 check('minimized：不可见', boxMin.visible, false)
 check('minimized：保持浮窗尺寸（还原不用重排）', `${boxMin.width},${boxMin.height}`, '900,600')
-const boxNoTab = hostBoxFor('tab', null, FLOAT)
-check('tab：占位符不在 ⇒ 800×600 隐藏（与改动前一致）', `${boxNoTab.left},${boxNoTab.width},${boxNoTab.height},${boxNoTab.visible}`, '-10000,800,600,false')
-check('tab：占位符不可见 ⇒ 隐藏', hostBoxFor('tab', { ...TAB, visible: false }, FLOAT).visible, false)
-const boxTab = hostBoxFor('tab', TAB, FLOAT)
-check('tab：跟随占位符', `${boxTab.left},${boxTab.top},${boxTab.width},${boxTab.height},${boxTab.visible}`, '5,66,700,500,true')
 
 console.log('[4] 备注校验（normalizeNote）')
 check('null ⇒ 清除', normalizeNote(null).note, '')
@@ -236,10 +223,6 @@ check('坏记录跳过并记 problem', parsed.problems.join(';'), 'c：记录不
 check('字段原样带出', `${parsed.rows[1].note}|${parsed.rows[1].chatUrl}|${parsed.rows[1].sentCount}`, '旧|https://x.test/a|2')
 check('sessions 是数组 ⇒ problem', parseSessionFile({ sessions: [] }).problems.join(';'), 'sessions 不是对象')
 check('host 返回的坏条目被丢弃（client 侧归一化）', normalizeSessionRows([{ key: 'k', at: 1 }, null, { note: 'x' }]).length, 1)
-check('状态：读取中优先', sessionListState({ loading: true, error: 'e', rows: [] }), 'loading')
-check('状态：读失败', sessionListState({ loading: false, error: 'e', rows: [] }), 'error')
-check('状态：空态', sessionListState({ loading: false, error: '', rows: [] }), 'empty')
-check('状态：列表', sessionListState({ loading: false, error: '', rows: [{ key: 'k' }] }), 'list')
 const now = Date.now()
 check('时间：0 ⇒ 时间未知', formatSessionTime(0, now), '时间未知')
 check('时间：不到 1 分钟 ⇒ 刚刚', formatSessionTime(now - 10_000, now), '刚刚')
@@ -318,24 +301,28 @@ console.log('[9] 静态：client 产物与源码')
 const clientLib = readFileSync(join(ROOT, 'lib', 'client.js'), 'utf8')
 const clientSrc = readFileSync(join(ROOT, 'src', 'client', 'index.ts'), 'utf8')
 const readme = readFileSync(join(ROOT, 'README.md'), 'utf8')
-for (const cls of ['.webin-title', '.webin-body', '.webin-center', '.webin-drawer', '.webin-drawer-h', '.webin-sess', '.webin-resize', '.webin-avatar']) {
+for (const cls of ['.webin-title', '.webin-body', '.webin-center', '.webin-resize', '.webin-avatar']) {
   check(`产物有样式 ${cls}`, clientLib.includes(cls + '{') || clientLib.includes(cls + ','), true)
 }
 for (const gone of ['.webin-side', '.webin-plat']) {
   check(`第一版的常驻分栏样式已移除：产物里没有 ${gone}`, clientLib.includes(gone), false)
 }
 check('产物有浮窗模式的样式钩子', clientLib.includes('.webin-host.webin-float'), true)
-check('产物有模式 / 矩形 / 抽屉的持久化键', ['dsh-webin.float.mode', 'dsh-webin.float.rect', 'dsh-webin.float.drawer'].every((k) => clientLib.includes(k)), true)
+check('产物有模式 / 矩形持久化键（无抽屉键）', ['dsh-webin.float.mode', 'dsh-webin.float.rect'].every((k) => clientLib.includes(k)) && !clientLib.includes('dsh-webin.float.drawer'), true)
 check('矩形的键升到 v2（第一版按三栏存的矩形不再读回）', clientLib.includes('dsh-webin.float.' + 'rect.v2'), true)
 check('产物有「+」菜单的浮窗开关', clientLib.includes('toggleFloat'), true)
 const guestLine = "createElement('div', { className: 'webin-guest', key: 'guest', ref: guestRef })"
 check('guest 容器仍是源码里无条件渲染的同一行（切模式不重载网页的前提）', clientSrc.split(guestLine).length, 2)
-check('浮窗模式不隐藏输入框', clientSrc.includes("applyComposerHidden(composerHidden && visible && mode === 'tab')"), true)
-check('宿主盒子只由 hostBoxFor 计算', clientSrc.includes('const box = hostBoxFor(mode, rect, floatRect)'), true)
+check('宿主盒子只由 hostBoxFor 计算', clientSrc.includes('const box = hostBoxFor(mode, floatRect)'), true)
+check('默认状态是浮窗', /useState<WindowMode>\(\(\) => readFloatMode\(\)\)/.test(clientSrc) && /export function parseMode\(value: unknown\): WindowMode[\s\S]{0,300}'float'/.test(sharedSrc), true)
+check('绿描边只在最小化头像上', /\.webin-avatar\.webin-avatar-minimized\{border:2px solid var\(--dsw-alias-state-success-primary\)\}/.test(clientSrc), true)
+check('没有会话抽屉或 conversation.view 注册', !/webin-drawer|web-h|dsh-h|LdwPlaceholder|publishRect|openWebinTab/.test(clientSrc) && !clientSrc.includes("slots.inject('conversation.view'"), true)
+check('scrapeWithScroll 与 stripThinkFromText 各只定义一次且在 LdwHost 外', (clientSrc.match(/(?:async )?function scrapeWithScroll\(/g) ?? []).length === 1 && (clientSrc.match(/function stripThinkFromText\(/g) ?? []).length === 1 && clientSrc.indexOf('async function scrapeWithScroll(') < clientSrc.indexOf('export function LdwHost(') && clientSrc.indexOf('function stripThinkFromText(') < clientSrc.indexOf('export function LdwHost('), true)
+check('GuestElement 仅由 HTMLElement 接口声明（无重复别名）', /interface GuestElement extends HTMLElement/.test(clientSrc) && !/type GuestElement\s*=/.test(clientSrc), true)
 check('README 有浮窗文档', /浮窗/.test(readme), true)
 
 // ── [10] 拖动不劫持按钮 + 最小化头像 ──────────────────────────────────────────
-console.log('[10] 拖动不劫持按钮（用户真机反馈：「回到标签」「最小化」点了没反应）')
+console.log('[10] 拖动不劫持按钮与最小化头像')
 check('按在按钮上 ⇒ 不拖动', shouldStartDrag({ tagName: 'BUTTON', closest: () => ({}) }), false)
 check('按在按钮里的文字容器上 ⇒ 不拖动', shouldStartDrag({ tagName: 'SPAN', closest: () => ({}) }), false)
 check('按在输入框 / 下拉 / 文本域 / 链接上 ⇒ 不拖动', ['INPUT', 'SELECT', 'TEXTAREA', 'A'].every((t) => shouldStartDrag({ tagName: t }) === false), true)
@@ -351,17 +338,13 @@ check(
   /if \(!shouldStartDrag\(e\.target[^)]*\)\) return\s*\n\s*e\.preventDefault\(\)/.test(clientSrc),
   true,
 )
-check(
-  '「回到标签」⇒ setMode(\'tab\') 并切回网页版对话标签',
-  /key: 'tab',[\s\S]{0,260}?setMode\('tab'\)[\s\S]{0,160}?openWebinTab\(\)/.test(clientSrc),
-  true,
-)
 check('「最小化」⇒ setMode(\'minimized\')', /key: 'min',[\s\S]{0,260}?setMode\('minimized'\)/.test(clientSrc), true)
 check(
-  '三态头像在三种模式都显示，并按循环切换',
+  '两态头像常驻，并按浮窗/最小化循环切换',
   /key: 'avatar',[\s\S]{0,220}?style: \{ display: 'block' \}[\s\S]{0,500}?nextCycleMode\(modeRef\.current\)/.test(clientSrc),
   true,
 )
+check('头像 title 和 aria-label 表明当前状态及下一步', clientSrc.includes('最小化状态，下一步还原浮窗') && clientSrc.includes('浮窗状态，下一步最小化'), true)
 check(
   '头像是相对视口的 fixed，并自己声明可见（宿主隐藏时仍露出）',
   /\.webin-avatar\{[^}]*position:fixed[^}]*\}/.test(clientSrc) && /\.webin-avatar\{[^}]*visibility:visible[^}]*\}/.test(clientSrc),
@@ -375,34 +358,7 @@ for (const rule of ['\\.webin-host\\{', '\\.webin-host\\.webin-float\\{']) {
   const block = (clientSrc.match(new RegExp(rule + '[^}]*\\}')) ?? [''])[0]
   check(`宿主样式 ${rule.replace(/\\/g, '')}…} 不含 transform / filter / contain / perspective`, /transform|filter|contain|perspective/.test(block), false)
 }
-check('空态文案说明了会话从哪来、为什么现在没有', clientSrc.includes('这里只记录「经 DSH 发出」的对话') && clientSrc.includes('直接在网页里聊的对话不会记进来'), true)
-
-// ── [11] 会话抽屉（第二版：整窗放网页，会话列表从右侧盖出来） ──────────────────
-console.log('[11] 会话抽屉：默认收起 / 开关 / 记忆（用户反馈第一版「字体大、UI 挤在一起」）')
-check('没有记录 ⇒ 收起', parseDrawerOpen(null), false)
-check("记录 'open' ⇒ 展开", parseDrawerOpen('open'), true)
-check('其它值（大小写 / 数字 / true / 空串）⇒ 收起', ['OPEN', '1', 1, true, ''].every((v) => parseDrawerOpen(v) === false), true)
-check('收起 + toggle ⇒ 展开', nextDrawerOpen(false, 'toggle'), true)
-check('展开 + toggle ⇒ 收起', nextDrawerOpen(true, 'toggle'), false)
-check('open / close 直接定值', `${nextDrawerOpen(false, 'open')},${nextDrawerOpen(true, 'close')}`, 'true,false')
-check('未知动作 ⇒ 保持', nextDrawerOpen(true, 'no-such-action'), true)
-check('展开才写存储值；收起返回 null（不留键）', `${drawerStorageValue(true)},${drawerStorageValue(false)}`, 'open,null')
-check('抽屉宽度常量是 260', DRAWER_WIDTH, 260)
-check(
-  '标题栏「会话」按钮用 nextDrawerOpen 取反',
-  /key: 'drawer',[\s\S]{0,320}?onClick: \(\) => setDrawerOpen\(\(prev\) => nextDrawerOpen\(prev, 'toggle'\)\)/.test(clientSrc),
-  true,
-)
-check('抽屉只在「浮窗模式且已展开」时显示', clientSrc.includes("display: floatShown && drawerOpen ? 'flex' : 'none'"), true)
-check('抽屉是盖在网页上的 absolute 覆盖层（不挤压网页）', /\.webin-drawer\{[^}]*position:absolute[^}]*\}/.test(clientSrc), true)
-check('抽屉宽度取自 DRAWER_WIDTH', clientSrc.includes('width: DRAWER_WIDTH'), true)
-const zOf = (cls) => Number((clientSrc.match(new RegExp('\\' + cls + '\\{[^}]*z-index:(\\d+)')) ?? [])[1])
-check('缩放柄的层级高于抽屉（抽屉展开时右下角仍可拖）', zOf('.webin-resize') > zOf('.webin-drawer'), true)
-check('抽屉里有「收起」按钮', /key: 'close',[\s\S]{0,200}?onClick: \(\) => setDrawerOpen\(false\)/.test(clientSrc), true)
-check('展开状态写回本机存储', /writeDrawerOpen\(drawerOpen\)/.test(clientSrc) && clientSrc.includes('readDrawerOpen()'), true)
-check('第一版左平台栏的 /providers 轮询已随左栏移除', clientSrc.includes('setPlatformState'), false)
-check('源码里不再有常驻分栏', /webin-side/.test(clientSrc), false)
-check('README 写了会话抽屉与默认尺寸', /抽屉/.test(readme) && /1280/.test(readme), true)
+check('README 说明浮窗并注明会话派发回退', /浮窗/.test(readme) && /会话隔离暂时回退为按平台派发/.test(readme), true)
 
 console.log(`结果：${pass} 通过 / ${fail} 失败`)
 cleanupState()

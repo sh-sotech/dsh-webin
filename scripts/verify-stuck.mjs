@@ -357,9 +357,14 @@ console.log('\n[10] ⭐ executeJavaScript 全部有超时护栏（防静默死�
    * 所以现在断言「抓取必须经过 scrapeWithScroll」而不是直接调 execJs。
    */
   check('⭐⭐ 抓 DOM 走 scrapeWithScroll（先滚后抓）', /await scrapeWithScroll\(el, 12_000\)/.test(clientSrc), true)
+  const scrapeStart = clientSrc.indexOf('async function scrapeWithScroll(')
+  const scrapeEnd = scrapeStart < 0 ? -1 : clientSrc.indexOf('\n}', scrapeStart)
+  const scrapeBody = scrapeStart < 0 || scrapeEnd < 0 ? '' : clientSrc.slice(scrapeStart, scrapeEnd)
   check(
     '⭐⭐ scrapeWithScroll 内部先滚后抓',
-    /buildScrollScript\(\)[\s\S]{0,220}?setTimeout\(r, 400\)[\s\S]{0,120}?buildScrapeScript\(\)/.test(clientSrc),
+    scrapeBody.indexOf('buildScrollScript()') >= 0 &&
+      scrapeBody.indexOf('buildScrollScript()') < scrapeBody.indexOf('setTimeout(resolve, 400)') &&
+      scrapeBody.indexOf('setTimeout(resolve, 400)') < scrapeBody.indexOf('buildScrapeScript()'),
     true,
   )
   check('⭐ 不再有裸的直接抓取（12_000）', /execJs<string>\(el, buildScrapeScript\(\), 12_000\)/.test(clientSrc), false)
