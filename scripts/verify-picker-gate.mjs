@@ -166,8 +166,8 @@ const route = [...A.routes.values()].find((r) => r.path === '/dsh-webin/api')
 {
   check('adapter 已注册（老会话要靠它继续跑）', A.adapters.has('webin-deepseek'))
   const adapter = A.adapters.get('webin-deepseek')
-  const models = await adapter.listModels('webin-deepseek')
-  check('⭐ 选择器清单为空', models.length, 0)
+  const models = await adapter.listModels('webin-webai')
+  check('⭐ 选择器清单为空（开关关 ⇒ 单入口也隐藏）', models.length, 0)
   const info = await adapter.resolveModel('webin-deepseek', 'deepseek:deepseek-fast')
   check('⭐ 老会话仍能解析模型', typeof info?.id, 'string')
 }
@@ -177,8 +177,8 @@ console.log('\n[3] 配置打开 ⇒ 立刻出现（不重启；UI 已摘，接�
   const res = await call(route.handler, 'PUT', '/dsh-webin/api/config', JSON.stringify({ exposeModelsInPicker: true }))
   check('保存成功', res.json?.ok, true)
   const adapter = A.adapters.get('webin-deepseek')
-  const models = await adapter.listModels('webin-deepseek')
-  check('⭐ 打开后有模型', models.length > 0, true)
+  const models = await adapter.listModels('webin-webai')
+  check('⭐ 打开后单入口出现（一条）', models.length, 1)
   check('路由没有重复注册（dispose 正常）', [...A.adapters.keys()].filter((k) => k === 'webin-deepseek').length, 1)
 }
 
@@ -187,7 +187,7 @@ console.log('\n[4] 关掉 ⇒ 立刻消失')
   const res = await call(route.handler, 'PUT', '/dsh-webin/api/config', JSON.stringify({ exposeModelsInPicker: false }))
   check('保存成功', res.json?.ok, true)
   const adapter = A.adapters.get('webin-deepseek')
-  check('⭐ 关掉后清单为空', (await adapter.listModels('webin-deepseek')).length, 0)
+  check('⭐ 关掉后清单为空', (await adapter.listModels('webin-webai')).length, 0)
 }
 
 console.log('\n[5] 恢复默认 ⇒ 仍是关（不会被旧配置文件带回来）')
@@ -196,7 +196,7 @@ console.log('\n[5] 恢复默认 ⇒ 仍是关（不会被旧配置文件带回�
   const res = await call(route.handler, 'DELETE', '/dsh-webin/api/config')
   check('默认值 false', res.json?.config?.exposeModelsInPicker, false)
   const adapter = A.adapters.get('webin-deepseek')
-  check('⭐ 恢复默认后清单为空', (await adapter.listModels('webin-deepseek')).length, 0)
+  check('⭐ 恢复默认后清单为空', (await adapter.listModels('webin-webai')).length, 0)
 }
 
 console.log('\n[6] 面板不受影响：shell.overlay 浮窗宿主持久存在')

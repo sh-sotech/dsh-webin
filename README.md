@@ -1,5 +1,7 @@
 # dsh-webin
 
+> **v0.3.13 更新**：模型选择器聚合为**单一入口**——「网页版AI对话」组下只有一条 `webai-auto`，平台分组不再列出（选择器里只有一个 webin 入口）；具体平台由插件自动路由（当前平台 → 最近用过 → 默认平台 → 第一个已登录；全未登录时给出明确指引），选中理由写 debug 日志；老平台路由仍注册、老模型 id（`deepseek:ldw-fast` 等）照常解析，旧会话不断。
+>
 > **v0.3.12 更新**：**归档功能全量移除**（用户指令）——host 落盘模块、三个 `/archive` 端点、设置页归档浏览区、浮窗「归档」按钮、配置项 `archiveEnabled`/`archiveDir` 全部撤掉，插件不再写也不再读任何归档文件（磁盘上已有的归档目录保留不动）；**修复用户原话被 DSH 注入的 `<system-reminder>` 吞掉**——DSH 把 AGENTS.md / 每轮时间戳以 user 消息注入且排在用户原话之后，插件现在倒序扫描并剥掉 reminder，剥空则继续往前找（此前网页端只收到一坨 harness 元数据，用户真正的问题没发出去）；新增浮窗字号三档（小/中/大，记忆到 localStorage，页面重载后重新注入）。
 >
 > **v0.3.11 更新**：浮窗拖动收紧（只「移动」按钮可拖，标题栏不再拖）、移动按钮样式明显化（圆角矩形+边框）；归档增强（「打开归档文件夹」按钮、自动生成总览 _总览.md 与各归档双向链接）；模型选择器合并为单组「网页版AI对话」（所有平台模型集中，插件显示名统一改「网页版AI对话」）。内部 npm 包名/插件 id/仓库名不变。
@@ -39,7 +41,7 @@
 | 原始项目 / 作者 | `cv-superding/dsh-webin` / moChen（v0.2.25 = `dfa5262`）|
 | 前任派生 | `biezhixiwodainiwanzhangba/dsh-webin`（v0.3.0）|
 | 本仓库 | `https://github.com/sh-sotech/dsh-webin` |
-| 当前版本 | **v0.3.12**（2026-12-24，见 [CHANGELOG.md](CHANGELOG.md)）|
+| 当前版本 | **v0.3.13**（2026-12-24，见 [CHANGELOG.md](CHANGELOG.md)）|
 | 本地项目路径 | `F:\AgentWorkspace\_projects\20261223_dsh_webin` |
 | 许可证 | Apache-2.0，修改说明见 [NOTICE](NOTICE)，改动清单见 [CHANGELOG.md](CHANGELOG.md) |
 

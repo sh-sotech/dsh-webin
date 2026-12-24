@@ -309,7 +309,11 @@ console.log('\n[L] ⭐ 未登录门禁：调用时也要拦（不能只靠 listM
 {
   const adapter = adapterSrc
   check('⭐ stream 里有登录检查', /WEBIN_NOT_LOGGED_IN/.test(adapter), true)
-  check('⭐ listModels 里有登录检查', /if \(!loggedIn\(hit\.id\)\)/.test(adapter), true)
+  /**
+   * v0.3.13 平台路由不再列模型（单入口），原 `if (!loggedIn(hit.id))` 随之撤掉；
+   * 登录门禁转移到总路由分支：全未登录 ⇒ pickAutoPlatform() 返回 undefined ⇒ 不列。
+   */
+  check('⭐ listModels 里有登录检查（总路由：全未登录 ⇒ 不列）', /const picked = pickAutoPlatform\(\)\s*\n\s*if \(picked === undefined\)/.test(adapter), true)
 }
 
 console.log('\n[M] ⭐ 编码：不能有替换字符（U+FFFD）')

@@ -755,6 +755,44 @@ export async function apply(ctx: {
      * 的修复方向完全不同——前者切标签就好，后者只能换 Desktop 版。
      */
     hostCapability: () => hostCapability(),
+    /**
+     * ⭐ 当前平台（浮窗此刻停在哪个平台）——「网页版AI对话」单入口据此选平台。
+     *
+     * 来源：**客户端心跳**。client 每隔几秒上报一次自己驱动的平台，
+     * 这里取「最近一次心跳的平台」。多个面板在线时取最新的那个。
+     */
+    currentPlatform: () => {
+      const clients = liveClients()
+      if (clients.length === 0) return undefined
+      const newest = clients.reduce((a, b) => (b.at > a.at ? b : a))
+      return newest.platform
+    },
+    /**
+     * ⭐ 最近一次成功派发的平台 —— 读不到「当前平台」时的退路。
+     *
+     * 来源：**会话游标**（`~/.dsh/webin/sessions/<平台>.json`）。
+     * 游标里的 `at` 是最近一次推进的时间，取全局最新的那条。
+     */
+    lastUsedPlatform: () => {
+      let best: { platformId: string; at: number } | undefined
+      for (const p of registry.all()) {
+        const path = sessionsPath(p.id)
+        try {
+          if (!existsSync(path)) continue
+          const parsed = JSON.parse(readFileSync(path, 'utf8')) as {
+            sessions?: Record<string, SessionCursor>
+          }
+          for (const cursor of Object.values(parsed.sessions ?? {})) {
+            if (cursor === null || typeof cursor !== 'object') continue
+            const at = typeof cursor.at === 'number' ? cursor.at : 0
+            if (best === undefined || at > best.at) best = { platformId: p.id, at }
+          }
+        } catch {
+          /* 读不动就当这个平台没有历史 */
+        }
+      }
+      return best
+    },
     cursorStore: {
       load: (platform) => {
         const path = sessionsPath(platform)

@@ -76,8 +76,22 @@ try {
 }
 if (pkg !== undefined) {
   const bundles = pkg?.dsh?.profile?.bundles ?? []
-  check('bundles 含 dsh-webin', bundles.includes('dsh-webin'), JSON.stringify(bundles))
-  check('dependencies 声明了 dsh-webin', pkg?.dependencies?.['dsh-webin'] !== undefined, JSON.stringify(pkg?.dependencies))
+  const deps = pkg?.dependencies ?? {}
+  /**
+   * ⚠️ 插件**不靠 profile 的 bundles 列表**被发现 —— DSH 是从 node_modules 下
+   * 包的 `dsh.bundle.patch` / 根 `cordis.patch.yml` 里认插件的（Serein 查实）。
+   *
+   * 真正的硬条件是 **dependencies 里声明了它** —— 那才是 pnpm 会把包放进
+   * node_modules 的原因。bundles 列表只在市场装卸时被 dsh CLI 增删，
+   * `pnpm add <tgz>` 重装不会回填它 —— 所以「不在 bundles 里」不算失败。
+   */
+  if (bundles.includes('dsh-webin')) {
+    check('bundles 含 dsh-webin', true)
+  } else {
+    skip += 1
+    console.log('  SKIP bundles 不含 dsh-webin（参考项：发现机制走包内 dsh.bundle.patch，不走 bundles 列表）')
+  }
+  check('dependencies 声明了 dsh-webin', deps['dsh-webin'] !== undefined, JSON.stringify(deps))
 }
 
 // ---- 2) junction ----

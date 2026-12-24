@@ -106,6 +106,13 @@ console.log('[3] adapter：短路必须在拼装之前 return')
   check('短路块与拼装之间没有 system/toolSection 混入', /parts\.push|toolSection/.test(between), false)
   check('短路块里真的 return 了', /return \{/.test(between), true)
   check('注释写清了「宁可多带也不能发空」的取舍', /宁可多带/.test(adapterSrc))
+  /**
+   * ⚠️ v0.3.13 追加：总路由「网页版AI对话」也要能用 userOnly ——
+   * `diffPrompt` 先按 `platform`（= 自动选出来的平台）算完，
+   * userOnly 短路就在这个函数里，与总路由无关。
+   */
+  check('userOnly 短路在 diffPrompt 里（平台定好后算提示词）', /function diffPrompt\([\s\S]{0,4000}?if \(options\.userOnly === true\)/.test(adapterSrc), true)
+  check('总路由自动选平台后仍把平台交给 diffPrompt', /platform: provider\.id,[\s\S]{0,80}?sessionKey,/.test(adapterSrc), true)
 }
 
 console.log('[4] 调用点：开关真的传下去了')

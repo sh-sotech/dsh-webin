@@ -16,3 +16,6 @@ run-all.out.txt
 verify-all.log
 _check_scripts.mjs
 pnpm-debug.log
+
+# npm pack 安装包（profile 里 pnpm add file: 用，不入库）
+*.tgz

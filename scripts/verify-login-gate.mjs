@@ -138,8 +138,20 @@ console.log('[1] 未登录时：不列出模型')
   const A = makeCtx()
   await apply(A.ctx)
   const adapter = A.adapters.get('webin-deepseek')
-  const models = await adapter.listModels('webin-deepseek')
-  check('⭐ 未登录 ⇒ 模型清单为空', models.length, 0)
+  const models = await adapter.listModels('webin-webai')
+  check('⭐ 未登录 ⇒ 单入口也不列', models.length, 0)
+  /** v0.3.13 规则 d：全未登录时调用单入口要给明确错误（不瞎挑平台）。 */
+  const stream = adapter.stream({
+    provider: 'webin-webai',
+    model: 'webai-auto',
+    sessionId: 'auto-gate-1',
+    messages: [{ role: 'user', content: '你好' }],
+  })
+  const chunks = []
+  for await (const c of stream) chunks.push(c)
+  const finish = chunks.find((c) => c.type === 'finish')
+  check('⭐ 全未登录 ⇒ 单入口调用报 WEBIN_NOT_LOGGED_IN', finish?.reason?.failure?.code, 'WEBIN_NOT_LOGGED_IN')
+  check('⭐ 报错说「登录任意一个站点即可」', /任意一个站点/.test(String(finish?.reason?.failure?.message ?? '')), true)
 }
 
 console.log('\n[2] ⭐ 登录后：列出模型')
@@ -151,10 +163,10 @@ console.log('\n[2] ⭐ 登录后：列出模型')
   const A = makeCtx()
   await apply(A.ctx)
   const adapter = A.adapters.get('webin-deepseek')
-  const models = await adapter.listModels('webin-deepseek')
-  check('⭐ 已登录 ⇒ 有模型', models.length > 0, true)
-  check('含 ldw-fast', models.some((m) => m.id.includes('ldw-fast')), true)
-  check('含 ldw-think', models.some((m) => m.id.includes('ldw-think')), true)
+  const models = await adapter.listModels('webin-webai')
+  check('⭐ 已登录 ⇒ 单入口出现', models.length, 1)
+  check('⭐ id 是 webai-auto', models[0]?.id, 'webai-auto')
+  check('⭐ name 是「网页版AI对话」', models[0]?.name, '网页版AI对话')
 }
 
 console.log('\n[3] ⭐ 未登录快照（userToken=null）不算登录')
@@ -173,7 +185,7 @@ console.log('\n[3] ⭐ 未登录快照（userToken=null）不算登录')
   const A = makeCtx()
   await apply(A.ctx)
   const adapter = A.adapters.get('webin-deepseek')
-  const models = await adapter.listModels('webin-deepseek')
+  const models = await adapter.listModels('webin-webai')
   check('⭐ null token ⇒ 不算登录', models.length, 0)
 }
 
@@ -189,7 +201,7 @@ console.log('\n[4] 坏快照文件不能让插件挂掉')
   }
   check('⭐ 坏文件不影响加载', threw, null)
   const adapter = A.adapters.get('webin-deepseek')
-  const models = await adapter.listModels('webin-deepseek')
+  const models = await adapter.listModels('webin-webai')
   check('坏文件 ⇒ 视为未登录', models.length, 0)
 }
 
@@ -199,7 +211,7 @@ console.log('\n[5] ⭐ 畸形 token（像 JSON 但解析失败）不能被当成
   const A = makeCtx()
   await apply(A.ctx)
   const adapter = A.adapters.get('webin-deepseek')
-  const models = await adapter.listModels('webin-deepseek')
+  const models = await adapter.listModels('webin-webai')
   check('⭐ 畸形值不算登录', models.length, 0)
 }
 
@@ -209,8 +221,8 @@ console.log('\n[6] 裸字符串 token（旧版页面写法）算登录')
   const A = makeCtx()
   await apply(A.ctx)
   const adapter = A.adapters.get('webin-deepseek')
-  const models = await adapter.listModels('webin-deepseek')
-  check('裸 token 算登录', models.length > 0, true)
+  const models = await adapter.listModels('webin-webai')
+  check('裸 token 算登录', models.length, 1)
 }
 
 console.log('\n[7] ⭐ 未登录时调用模型 → 明确报错（不是莫名其妙的输入框错误）')

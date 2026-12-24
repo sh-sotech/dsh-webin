@@ -188,26 +188,39 @@ check(
 
 const adapter = A.adapters.get('webin-deepseek')
 
-console.log('\n[2b] 多平台：每个平台一个路由，模型 id 不撞名')
+console.log('\n[2b] 多平台：单入口（v0.3.13）—— 平台路由隐藏，总路由一条')
 {
   /**
-   * 可扩展性的核心断言：**加一个 provider 就多一个路由**，
-   * 且各平台的模型 id 全局唯一（否则模型选择器里会互相覆盖）。
+   * v0.3.13 用户要求「一个模型入口」：平台路由不再列模型（老会话仍可解析），
+   * 总路由 webin-webai 只列一条 webai-auto（id 不含冒号，不会被 parseModel 拆）。
    */
   check('deepseek 路由存在', A.adapters.has('webin-deepseek'))
   check('qwen 路由存在（内置第二平台）', A.adapters.has('webin-qwen'))
+  check('总路由 webin-webai 已注册', A.adapters.has('webin-webai'))
   check('两个路由是不同的 adapter 注册', A.adapters.size >= 2, `size=${A.adapters.size}`)
 
   const dsModels = await adapter.listModels('webin-deepseek')
   const qwModels = await adapter.listModels('webin-qwen')
-  check('deepseek 有模型', Array.isArray(dsModels) && dsModels.length > 0, `n=${dsModels?.length}`)
-  check('qwen 有模型', Array.isArray(qwModels) && qwModels.length > 0, `n=${qwModels?.length}`)
-  check(
-    '模型 id 带平台前缀（不撞名）',
-    dsModels.every((m) => String(m.id).startsWith('deepseek:')) &&
-      qwModels.every((m) => String(m.id).startsWith('qwen:')),
-    JSON.stringify([dsModels.map((m) => m.id), qwModels.map((m) => m.id)]),
-  )
+  check('⭐ 平台路由不列模型（单入口）', dsModels.length === 0 && qwModels.length === 0, JSON.stringify([dsModels?.length, qwModels?.length]))
+
+  const autoModels = await adapter.listModels('webin-webai')
+  check('⭐ 总路由只列一条', autoModels.length, 1)
+  check('⭐ 那条 id 是 webai-auto（不含冒号）', autoModels[0]?.id, 'webai-auto')
+  check('⭐ 那条 name 是「网页版AI对话」', autoModels[0]?.name, '网页版AI对话')
+
+  // 老会话不断：平台路由对老 id 的 resolveModel / prepareCall 照常工作（只隐藏展示）
+  const oldResolve = await adapter.resolveModel('webin-deepseek', 'deepseek:ldw-fast')
+  check('⭐ 老 id resolveModel(deepseek:ldw-fast) 不报错', typeof oldResolve?.id, 'string')
+  const oldCall = await adapter.prepareCall('webin-deepseek', 'deepseek:ldw-fast')
+  check('⭐ 老 id prepareCall(deepseek:ldw-fast) 不报错', typeof oldCall?.model?.id, 'string')
+  check('⭐ 老 id prepareCall 带 stream 函数', typeof oldCall?.stream, 'function')
+
+  // 单入口的 resolveModel / prepareCall（发消息那一刻选平台）
+  const autoInfo = await adapter.resolveModel('webin-webai', 'webai-auto')
+  check('⭐ resolveModel(webai-auto) 不报错', typeof autoInfo?.id, 'string')
+  check('⭐ 回显 id 仍是 webai-auto（DSH 定位键不变）', autoInfo?.id, 'webai-auto')
+  const autoCall = await adapter.prepareCall('webin-webai', 'webai-auto')
+  check('⭐ prepareCall(webai-auto) 不报错', typeof autoCall?.model?.id, 'string')
 
   // 各平台的 contextWindow 独立（qwen 是 128k，不该被 deepseek 的 1M 覆盖）
   const qwInfo = await adapter.resolveModel('webin-qwen', 'qwen:qwen-fast')

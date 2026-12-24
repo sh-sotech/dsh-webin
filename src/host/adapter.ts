@@ -31,6 +31,7 @@ import { DEFAULT_PROVIDER_ID, ProviderRegistry } from '../shared/providers'
 import { buildToolSection, parseToolCalls, type ToolSchema } from './tool-protocol'
 import { contentToText, normalizeNewlines, serializeMessages, stripSystemReminders, type DshMessage } from './serialize'
 import { DEFAULT_CONFIG, type WebinConfig } from '../shared/config'
+import { pickPlatformForAuto } from './auto-route'
 
 /** 路由名前缀：最终路由名 = `${ROUTE_PREFIX}-${provider.id}`。 */
 export const ROUTE_PREFIX = 'webin'
@@ -42,6 +43,16 @@ export function routeFor(providerId: string): string {
 
 /** 兼容旧配置：早期版本用的单一路由名。 */
 export const LEGACY_PROVIDER = 'deepseek-webin'
+
+/**
+ * 「网页版AI对话」单入口在**所有平台都没登录**时的报错。
+ *
+ * 与 `WEBIN_NOT_LOGGED_IN`（指定平台未登录）区分开：这个是「一个能用的都没有」，
+ * 提示要更明确 —— 让用户去登录任意一个网页版即可。
+ */
+const AUTO_NO_LOGIN_MESSAGE =
+  '「网页版AI对话」没有可用的平台：所有网页版都还没登录。\n' +
+  '请打开网页版浮窗，登录任意一个站点（DeepSeek / 通义千问 / 豆包 / 腾讯元宝 / Kimi / 智谱清言）后重试。'
 
 // ---------------------------------------------------------------------------
 // 任务队列：host 派活 → client 领活 → client 交结果
@@ -910,6 +921,22 @@ export interface AdapterDeps {
    * 未注入时不做任何额外判断（保持旧行为，测试与降级路径不受影响）。
    */
   hostCapability?: () => string | undefined
+  /**
+   * ⭐ 当前正在用的平台 id（浮窗此刻停在哪个平台）。
+   *
+   * 「网页版AI对话」单入口要据此选平台 —— 用户刚打开的是哪个平台，
+   * 就用哪个（比「挑一个已登录的」更符合直觉）。
+   *
+   * host 半从**客户端心跳**里取（client 上报自己驱动的平台）。
+   */
+  currentPlatform?: () => string | undefined
+  /**
+   * ⭐ 最近一次成功派发的平台（id + 时间戳）。
+   *
+   * 读不到「当前平台」时的退路 —— 用户上次在哪个平台聊过，接着聊最自然。
+   * host 半从**会话游标**里取（`~/.dsh/webin/sessions/*.json` 里有 `at`）。
+   */
+  lastUsedPlatform?: () => { platformId: string; at: number } | undefined
 }
 /** 构造 adapter（鸭子类型对象；不继承 LlmAdapter 基类，所以方法要齐）。 */
 /**
@@ -1019,6 +1046,39 @@ export function createAdapter(deps: AdapterDeps) {
   const loggedIn = (platform: string): boolean => deps.isLoggedIn?.(platform) ?? true
 
   /**
+   * 「网页版AI对话」单入口用的模型 id。
+   *
+   * ⚠️ **不能含冒号** —— `parseModel` 用 `:` 拆「平台:模型」，
+   * 带冒号会被误解析成某个平台。总路由下这个 id 必须自成一档。
+   */
+  const AUTO_MODEL_ID = 'webai-auto'
+
+  /** 总路由名（模型选择器里显示为「网页版AI对话」这一组）。 */
+  const AUTO_ROUTE = 'webin-webai'
+
+  /**
+   * ⭐ 选平台 —— 走 `pickPlatformForAuto` 的纯函数规则。
+   *
+   * 规则见 `src/host/auto-route.ts`：当前平台 → 最近用过 → 默认平台 →
+   * 第一个已登录平台 → 都没有就报错。
+   */
+  function pickAutoPlatform(): { provider: Provider; spec: Provider['models'][number]; reason: string } | undefined {
+    const platforms = registry.all().map((p) => ({ id: p.id, loggedIn: loggedIn(p.id) }))
+    const picked = pickPlatformForAuto({
+      platforms,
+      currentPlatformId: deps.currentPlatform?.(),
+      lastUsed: deps.lastUsedPlatform?.(),
+      defaultPlatformId: DEFAULT_PROVIDER_ID,
+    })
+    if (picked.platformId === undefined) return undefined
+    const provider = registry.all().find((p) => p.id === picked.platformId)
+    if (provider === undefined) return undefined
+    const spec = provider.models[0]
+    if (spec === undefined) return undefined
+    return { provider, spec, reason: picked.reason }
+  }
+
+  /**
    * 模型 id 的全局唯一化。
    *
    * 各平台的模型 id 可能撞名（比如都叫 `fast`），而 DSH 的模型选择器按
@@ -1046,16 +1106,6 @@ export function createAdapter(deps: AdapterDeps) {
     const provider = byRoute ?? registry.get(parsed.providerId)
     const spec = provider.models.find((m) => m.id === parsed.modelId) ?? provider.models[0]!
     return { provider, spec }
-  }
-
-  function modelInfoFor(route: string, provider: Provider, spec: Provider['models'][number]) {
-    return {
-      provider: route,
-      id: qualifyModel(provider.id, spec.id),
-      name: spec.name,
-      description: spec.description ?? provider.name,
-      inputModalities: ['text'] as const,
-    }
   }
 
   function resolvedModelInfo(
@@ -1315,7 +1365,43 @@ export function createAdapter(deps: AdapterDeps) {
       return
     }
 
-    const { provider, spec } = resolve(options.provider, options.model)
+    /**
+     * ⭐ 总路由的「自动选平台」在**发消息这一刻**再算一次。
+     *
+     * 为什么不在 `resolveModel` 就算完：那是**列模型**时（DSH 打开选择器那一刻），
+     * 那时的「当前平台」可能和用户真正发消息时不一样。
+     * `prepareCall` 已经把平台解析成 `routeFor(平台)` 回传了，
+     * 但 DSH 也会直接调 `stream({provider, model})` —— 那条路上
+     * `options.provider` 仍是 `webin-webai`，必须在这里再解析一次。
+     */
+    const { provider, spec } =
+      options.provider === AUTO_ROUTE && String(options.model ?? '') === AUTO_MODEL_ID
+        ? (() => {
+            const picked = pickAutoPlatform()
+            if (picked === undefined) return { provider: undefined, spec: undefined }
+            deps.logger?.debug?.(
+              `自动路由：选中平台 ${picked.provider.id}（规则：${picked.reason}）`,
+            )
+            return { provider: picked.provider, spec: picked.spec }
+          })()
+        : resolve(options.provider, options.model)
+
+    /**
+     * 自动路由却**没有可用平台**（全都没登录）—— 给明确错误。
+     */
+    if (provider === undefined || spec === undefined) {
+      yield {
+        type: 'finish',
+        reason: {
+          kind: 'error',
+          failure: {
+            code: 'WEBIN_NOT_LOGGED_IN',
+            message: AUTO_NO_LOGIN_MESSAGE,
+          },
+        },
+      }
+      return
+    }
 
     /**
      * ## 未登录时**直接报错**（而不是把消息发进网页版）
@@ -1721,7 +1807,7 @@ export function createAdapter(deps: AdapterDeps) {
 
   return {
     providerInfo(provider: string) {
-      if (provider === 'webin-webai') {
+      if (provider === AUTO_ROUTE) {
         return { id: provider, name: '网页版AI对话' }
       }
       const hit = registry.all().find((p) => routeFor(p.id) === provider)
@@ -1762,25 +1848,66 @@ export function createAdapter(deps: AdapterDeps) {
        * 关掉展示而中断。
        */
       if (deps.exposeModels !== undefined && deps.exposeModels() === false) return Promise.resolve([])
-      // 总路由 webin-webin：列出所有已登录平台的模型
-      if (provider === 'webin-webai') {
-        const loggedInProviders = registry.all().filter((p) => loggedIn(p.id))
-        const all = loggedInProviders.flatMap((p) =>
-          p.models.map((spec) => modelInfoFor(routeFor(p.id), p, spec))
-        )
-        return Promise.resolve(all)
+      /**
+       * ## ⭐ 总路由 webin-webai：**只列一条**（v0.3.13）
+       *
+       * 用户要的是「模型选择器里只有一个入口」，不是「一组里挂 N 条」。
+       * 所以这里返回**一条**模型信息（id = `webai-auto`，不含冒号 ——
+       * 见 `AUTO_MODEL_ID` 的说明），显示名「网页版AI对话」。
+       *
+       * 具体用哪个平台由 `pickAutoPlatform()` 在**真正发消息时**决定
+       * （当前平台 → 最近用过 → 默认 → 第一个已登录）。
+       */
+      if (provider === AUTO_ROUTE) {
+        const picked = pickAutoPlatform()
+        if (picked === undefined) {
+          deps.logger?.debug?.('所有网页版平台都未登录，总路由不列模型')
+          return Promise.resolve([])
+        }
+        return Promise.resolve([
+          {
+            provider: AUTO_ROUTE,
+            id: AUTO_MODEL_ID,
+            name: '网页版AI对话',
+            description: '真实浏览器驱动 · 已登录平台自动路由（当前平台优先）',
+            inputModalities: ['text'] as const,
+          },
+        ])
       }
-      const hit = registry.all().find((p) => routeFor(p.id) === provider)
-      if (hit === undefined) return Promise.resolve([])
-      if (!loggedIn(hit.id)) {
-        deps.logger?.debug?.(`平台 ${hit.id} 未登录，不列出模型`)
-        return Promise.resolve([])
-      }
-      return Promise.resolve(hit.models.map((spec) => modelInfoFor(provider, hit, spec)))
+      /**
+       * ## v0.3.13：平台路由不再列模型 —— 选择器只保留「网页版AI对话」单入口
+       *
+       * 平台分组也渲染的话，选择器里仍是一排 webin-* 条目，就不是「一个入口」。
+       *
+       * ⚠️ **只影响展示**：`resolveModel` / `prepareCall` / `stream` 对平台路由
+       * 照常工作 —— 老会话里存着的 `webin-deepseek` + `deepseek:ldw-fast`
+       * 继续能跑，不会因为选择器不列而断。
+       */
+      deps.logger?.debug?.(`平台路由 ${provider} 不列模型（v0.3.13 单入口）`)
+      return Promise.resolve([])
     },
 
     resolveModel(provider: string, model: string) {
-      if (provider === 'webin-webai') {
+      if (provider === AUTO_ROUTE) {
+        /**
+         * 总路由下有两种模型 id：
+         *   - `webai-auto`（v0.3.13 的单入口）⇒ 自动选平台
+         *   - `平台:模型`（老会话里存着的具体模型）⇒ 照旧按该平台走
+         *
+         * 第二种必须继续支持 —— 用户手动选过具体平台模型的会话不能断。
+         */
+        if (String(model ?? '') === AUTO_MODEL_ID) {
+          const picked = pickAutoPlatform()
+          if (picked === undefined) {
+            return Promise.reject(new Error(AUTO_NO_LOGIN_MESSAGE))
+          }
+          deps.logger?.debug?.(
+            `自动路由：选中平台 ${picked.provider.id}（规则：${picked.reason}）`,
+          )
+          return Promise.resolve(
+            resolvedModelInfo(routeFor(picked.provider.id), picked.provider, picked.spec, AUTO_MODEL_ID),
+          )
+        }
         const parsed = parseModel(model)
         const plat = registry.get(parsed.providerId)
         const spec = plat.models.find((m) => m.id === parsed.modelId) ?? plat.models[0]!
@@ -1791,7 +1918,25 @@ export function createAdapter(deps: AdapterDeps) {
     },
 
     prepareCall(provider: string, model: string) {
-      if (provider === 'webin-webai') {
+      if (provider === AUTO_ROUTE) {
+        if (String(model ?? '') === AUTO_MODEL_ID) {
+          const picked = pickAutoPlatform()
+          if (picked === undefined) {
+            return Promise.reject(new Error(AUTO_NO_LOGIN_MESSAGE))
+          }
+          deps.logger?.debug?.(
+            `自动路由：选中平台 ${picked.provider.id}（规则：${picked.reason}）`,
+          )
+          return Promise.resolve({
+            model: resolvedModelInfo(
+              routeFor(picked.provider.id),
+              picked.provider,
+              picked.spec,
+              AUTO_MODEL_ID,
+            ),
+            stream: (options: Parameters<typeof streamOnce>[0]) => streamOnce(options),
+          })
+        }
         const parsed = parseModel(model)
         const plat = registry.get(parsed.providerId)
         const spec = plat.models.find((m) => m.id === parsed.modelId) ?? plat.models[0]!

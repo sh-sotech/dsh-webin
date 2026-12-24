@@ -1,3 +1,16 @@
+## v0.3.13（2026-12-24）
+
+### 模型选择器：聚合为单一入口「网页版AI对话」
+
+- 用户要求「把几个模型聚合到一个模型入口」：`webin-webai` 总路由的 `listModels` 只返回**一条**模型（id `webai-auto`，不含冒号 —— 不会被 `parseModel` 误拆成平台前缀），显示名「网页版AI对话」。
+- 平台路由 `webin-<platform>` 的 `listModels` 返回空数组 —— 选择器里不再出现平台分组，只剩「网页版AI对话」一个入口；路由本身仍注册，`resolveModel` / `prepareCall` / `stream` 照常服务老会话（`modelInfoFor` 已无调用点，随之删除）。
+- 平台自动路由抽成纯函数 `pickPlatformForAuto`（新文件 `src/host/auto-route.ts`）：**当前平台**（客户端心跳上报）→ **最近用过**（会话游标 `at` 最新）→ **默认平台**（deepseek）→ **第一个已登录平台**；任何时候不选未登录平台；全未登录返回 `none-logged-in`。
+- `resolveModel` / `prepareCall` / `streamOnce` 对 `webai-auto` 在**发消息那一刻**重新选平台（打开选择器时的平台可能已过时），选中理由写 debug 日志；全未登录时报 `WEBIN_NOT_LOGGED_IN` + 明确指引（登录任意一个站点即可）。
+- 老会话不断：平台路由 `webin-<platform>` 与老模型 id（`deepseek:ldw-fast`、无前缀 `ldw-think` 等）全部保留；总路由下带平台前缀的 id 也继续按该平台解析。
+- host 侧注入 `currentPlatform`（心跳最新平台）与 `lastUsedPlatform`（游标全局最新 `at`）。
+- 新增 `scripts/verify-auto-route.mjs`（38 项：规则 a/b/c/d 全分支 + 边界 + adapter/host 结构约束），接入 `npm run check`；`verify-useronly` 补「总路由与 userOnly 协作」断言。
+- preflight：「bundles 含 dsh-webin」降为 SKIP 参考项 —— DSH 经 node_modules 包内 `dsh.bundle.patch` 发现插件，不依赖 profile 的 `dsh.profile.bundles` 列表（市场卸载会从 bundles 移除，`pnpm add <tgz>` 重装即恢复，无需手改 profile）。
+
 ## v0.3.12（2026-12-24）
 
 ### 归档功能全量移除（用户指令）
