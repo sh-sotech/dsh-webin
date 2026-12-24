@@ -1203,7 +1203,7 @@ interface GuestElement extends HTMLElement {
  * 本机诊断只写脱敏摘要，不记录 cookie、token、localStorage 值或用户正文。
  * host 侧提供 /diagnostic? 端点；不可用时静默，不影响登录恢复。
  */
-async function postAuthDiag(platform: string, action: string, data: Record<string, unknown> = {}): Promise<void> {
+  async function postAuthDiag(platform: string, action: string, data: Record<string, unknown> = {}): Promise<void> {
   try {
     await fetchJson('/dsh-webin/api/diagnostic', {
       method: 'POST',
@@ -1817,6 +1817,8 @@ export function LdwHost(): unknown {
           setStatus('真实浏览器已就绪')
           // 登录态轮询（只用于显示；功能不依赖它）
           if (probeTimer === undefined) {
+            let lastProbeSummary = ''
+            let lastProbeAt = 0
             probeTimer = window.setInterval(() => {
               if (disposed) return
               const node = hostRef.current?.querySelector('webview') as GuestElement | null
@@ -1825,8 +1827,55 @@ export function LdwHost(): unknown {
               void execJs<string>(node, buildProbeScript(probeHintsFor(provider)), 8_000).then((r2) => {
                 if (disposed || r2 === EXEC_TIMEOUT) return
                 try {
-                  const p2 = JSON.parse(String(r2)) as { loggedIn?: boolean }
+                  const p2 = JSON.parse(String(r2)) as {
+                    loggedIn?: boolean
+                    platformKey?: string
+                    cookieHits?: number
+                    storageHits?: number
+                    signedInHit?: boolean
+                    composer?: boolean
+                    hasLoginForm?: boolean
+                    onAuthRoute?: boolean
+                    url?: string
+                  }
                   setLoggedIn(p2.loggedIn === true)
+                  let origin = ''
+                  let pathname = ''
+                  try {
+                    const u = new URL(String(p2.url ?? ''))
+                    origin = u.origin
+                    pathname = u.pathname
+                  } catch { /* ignore */ }
+                  const summary = JSON.stringify({
+                    loggedIn: p2.loggedIn === true,
+                    platformKey: p2.platformKey ?? '',
+                    cookieHits: p2.cookieHits ?? 0,
+                    storageHits: p2.storageHits ?? 0,
+                    signedInHit: p2.signedInHit === true,
+                    composer: p2.composer === true,
+                    hasLoginForm: p2.hasLoginForm === true,
+                    onAuthRoute: p2.onAuthRoute === true,
+                    origin,
+                    pathname,
+                  })
+                  const now = Date.now()
+                  const authRoute = p2.onAuthRoute === true
+                  if (summary !== lastProbeSummary || now - lastProbeAt >= 30_000 || authRoute) {
+                    lastProbeSummary = summary
+                    lastProbeAt = now
+                    void postAuthDiag(provider.id, 'probe', {
+                      loggedIn: p2.loggedIn === true,
+                      platformKey: p2.platformKey ?? '',
+                      cookieHits: p2.cookieHits ?? 0,
+                      storageHits: p2.storageHits ?? 0,
+                      signedInHit: p2.signedInHit === true,
+                      composer: p2.composer === true,
+                      hasLoginForm: p2.hasLoginForm === true,
+                      onAuthRoute: authRoute,
+                      origin,
+                      pathname,
+                    })
+                  }
                 } catch {
                   /* ignore */
                 }
@@ -1837,6 +1886,17 @@ export function LdwHost(): unknown {
 
         element.addEventListener('dom-ready', () => {
           if (disposed) return
+          void execJs<string>(element, 'location.href', 8_000).then((raw) => {
+            if (raw === EXEC_TIMEOUT) return
+            try {
+              const u = new URL(String(raw))
+              void postAuthDiag(provider.id, 'dom-ready', {
+                stage: stageRef.current,
+                origin: u.origin,
+                pathname: u.pathname,
+              })
+            } catch { /* ignore */ }
+          }).catch(() => undefined)
 
           /**
            * ## 登录态恢复的正确时序（这里踩过坑，务必按顺序）
@@ -1962,6 +2022,13 @@ export function LdwHost(): unknown {
               const snap = await loadSnapshot(provider.id)
               if (snap === undefined) {
                 console.log('[dsh-webin] 无登录态快照，跳过回写')
+                void postAuthDiag(provider.id, 'restore', {
+                  stage: 'restoring',
+                  result: 'skipped',
+                  skipped: 'no-snapshot',
+                  cookies: cookieRestored,
+                  reload: cookieRestored > 0,
+                })
                 stageRef.current = 'live'
                 /**
                  * ⚠️ cookie 写回成功时**必须 reload** ——
@@ -2019,6 +2086,14 @@ export function LdwHost(): unknown {
                   const probe = JSON.parse(String(probeRaw)) as { loggedIn?: boolean }
                   if (probe.loggedIn === true) {
                     console.log('[dsh-webin] 当前页已登录，跳过登录态回写并刷新快照')
+                    void postAuthDiag(provider.id, 'restore', {
+                      stage: 'restoring',
+                      result: 'skipped',
+                      skipped: 'current-page-logged-in',
+                      loggedIn: true,
+                      cookies: cookieRestored,
+                      reload: false,
+                    })
                     /**
                      * 抓当前页快照，覆盖磁盘上的游客快照。
                      * 失败不阻断 —— 页面本身已经可用，只是这次没存上新快照。
@@ -2051,9 +2126,29 @@ export function LdwHost(): unknown {
                 /** ⚠️ 带超时 —— 裸调用在导航时会静默死掉，卡住整个启动流程。 */
                 const raw = await execJs<string>(element, buildRestoreScript(snap), 15_000)
                 if (raw === EXEC_TIMEOUT) throw new Error('回写脚本超时')
-                const r = JSON.parse(String(raw)) as { ok?: boolean; reason?: string }
+                const r = JSON.parse(String(raw)) as {
+                  ok?: boolean
+                  reason?: string
+                  restored?: number
+                  cookies?: number
+                  cookiesSkipped?: number
+                  verified?: number
+                  failed?: number
+                }
                 restored = r.ok === true
                 console.log('[dsh-webin] 登录态回写', provider.id, raw)
+                void postAuthDiag(provider.id, 'restore', {
+                  stage: 'restoring',
+                  result: restored ? 'ok' : 'failed',
+                  loggedIn: false,
+                  restored: r.restored ?? 0,
+                  cookies: r.cookies ?? 0,
+                  cookiesSkipped: r.cookiesSkipped ?? 0,
+                  verified: r.verified ?? 0,
+                  failed: r.failed ?? 0,
+                  reason: r.reason ?? '',
+                  reload: restored,
+                })
                 if (!restored) console.warn('[dsh-webin] 回写未成功:', r.reason ?? 'unknown')
               } catch (error) {
                 console.warn('[dsh-webin] 登录态回写失败', error)
@@ -2178,9 +2273,29 @@ export function LdwHost(): unknown {
          */
         element.addEventListener('did-start-navigation', (event) => {
           if (disposed) return
-          const e = event as unknown as { isMainFrame?: boolean; isSameDocument?: boolean }
+          const e = event as unknown as {
+            isMainFrame?: boolean
+            isSameDocument?: boolean
+            url?: string
+          }
           /** 只关心主框架的**跨文档**导航（同文档 hash 变化不算）。 */
-          if (e.isMainFrame === false || e.isSameDocument === true) return
+          if (e.isMainFrame === false) return
+          if (e.isSameDocument === true) {
+            void postAuthDiag(provider.id, 'navigation', {
+              isMainFrame: true,
+              isSameDocument: true,
+            })
+            return
+          }
+          try {
+            const u = new URL(String(e.url ?? ''))
+            void postAuthDiag(provider.id, 'navigation', {
+              isMainFrame: true,
+              isSameDocument: false,
+              origin: u.origin,
+              pathname: u.pathname,
+            })
+          } catch { /* ignore */ }
           console.log('[dsh-webin] 主框架开始导航，预注入 hook')
           /**
            * 这时新文档还没建立，注入大概率打在上一个文档上（无害，幂等）。
@@ -4411,13 +4526,36 @@ const EARLY_GIVE_UP_MS = 120_000
 
           if (!snapshotLooksLoggedIn(parsed, provider.login)) {
             console.log('[dsh-webin] 页面快照没有可用登录态，跳过（不覆盖上次有效快照）')
+            void postAuthDiag(provider.id, 'snapshot', {
+              result: 'skipped',
+              snapshotLooksLoggedIn: false,
+              onAuthRoute: onAuthPage,
+              keys: Object.keys(parsed.localStorage ?? {}).length,
+              cookieChars: (parsed.cookie ?? '').length,
+            })
             return
           }
 
           const ok = await saveSnapshot(text, provider.id)
-          if (stopped || !ok) return
+          if (stopped || !ok) {
+            void postAuthDiag(provider.id, 'snapshot', {
+              result: ok ? 'skipped' : 'failed',
+              snapshotLooksLoggedIn: true,
+              onAuthRoute: onAuthPage,
+              keys: Object.keys(parsed.localStorage ?? {}).length,
+              cookieChars: (parsed.cookie ?? '').length,
+            })
+            return
+          }
           console.log('[dsh-webin] 登录态快照已存入 host', {
             keys: Object.keys(parsed.localStorage ?? {}),
+            cookieChars: (parsed.cookie ?? '').length,
+          })
+          void postAuthDiag(provider.id, 'snapshot', {
+            result: 'ok',
+            snapshotLooksLoggedIn: true,
+            onAuthRoute: onAuthPage,
+            keys: Object.keys(parsed.localStorage ?? {}).length,
             cookieChars: (parsed.cookie ?? '').length,
           })
         })

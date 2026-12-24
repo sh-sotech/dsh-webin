@@ -882,7 +882,10 @@ export async function apply(ctx: {
         for (const key of [
           'stage', 'loggedIn', 'platformKey', 'cookieHits', 'storageHits',
           'onAuthRoute', 'hasLoginForm', 'url', 'reason', 'host', 'protocol',
-          'origin', 'pathname', 'count', 'error', 'result',
+          'origin', 'pathname', 'count', 'error', 'result', 'isMainFrame',
+          'isSameDocument', 'signedInHit', 'composer', 'keys', 'chars',
+          'cookies', 'cookiesSkipped', 'restored', 'verified', 'failed',
+          'skipped', 'reload', 'snapshotLooksLoggedIn', 'cookieChars',
         ]) {
           if (payload[key] !== undefined) sanitized[key] = payload[key]
         }

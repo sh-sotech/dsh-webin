@@ -158,7 +158,7 @@ console.log('\n[8] ⭐⭐ cookie 写回成功后必须 reload')
    * 首屏是登录页。不 reload 的话用户看到的就是登录界面（即使 cookie 已好）。
    */
   /** ⚠️ 从「cookie 写回」那段注释开头切 —— cookieRestored 声明在它之前（踩过）。 */
-  const seg = clientSrc.slice(clientSrc.indexOf('第一步：让 host 把'), clientSrc.indexOf('第一步：让 host 把') + 6_000)
+  const seg = clientSrc.slice(clientSrc.indexOf('第一步：让 host 把'))
   check('⭐ 有 cookieRestored 标记', /let cookieRestored = 0/.test(seg), true)
   check('⭐⭐ 写回成功触发 reload', /if \(restored \|\| cookieRestored > 0\)/.test(seg), true)
   check('⭐ 无快照但有 cookie 时也 reload', /if \(cookieRestored > 0\) \{\s*\n\s*stageRef\.current = 'reloading'/.test(seg), true)

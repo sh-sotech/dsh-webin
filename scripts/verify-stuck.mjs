@@ -328,7 +328,7 @@ console.log('\n[9] ⭐ Hook 自愈守护（「收到 0 条」的根治）')
   check('⭐ 不在就重新注入', /hook 不在（页面已导航），重新注入/.test(clientSrc), true)
   /** 导航事件预注入（比 dom-ready 早得多）。 */
   check('⭐ 监听 did-start-navigation', /did-start-navigation/.test(clientSrc), true)
-  check('⭐ 只关心主框架跨文档导航', /isMainFrame === false \|\| e\.isSameDocument === true/.test(clientSrc), true)
+  check('⭐ 只关心主框架跨文档导航', /if \(e\.isMainFrame === false\) return/.test(clientSrc) && /if \(e\.isSameDocument === true\)/.test(clientSrc), true)
 }
 
 console.log('\n[10] ⭐ executeJavaScript 全部有超时护栏（防静默死锁）')
