@@ -340,7 +340,7 @@ check(
   /if \(!shouldStartDrag\(e\.target[^)]*\)\) return\s*\n\s*e\.preventDefault\(\)/.test(clientSrc),
   true,
 )
-check('「最小化」⇒ setMode(\'minimized\')', /key: 'min',[\s\S]{0,260}?setMode\('minimized'\)/.test(clientSrc), true)
+check('最小化/还原只走头像两态（标题栏「最小化」已移除）', !/key: 'min',/.test(clientSrc) && /nextCycleMode\(modeRef\.current\)[\s\S]{0,80}?setMode\(next\)/.test(clientSrc), true)
 check(
   '两态头像常驻，并按浮窗/最小化循环切换',
   /key: 'avatar',[\s\S]{0,220}?style: \{ display: 'block' \}[\s\S]{0,500}?nextCycleMode\(modeRef\.current\)/.test(clientSrc),

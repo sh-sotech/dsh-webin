@@ -1678,6 +1678,60 @@ export async function apply(ctx: {
         return
       }
 
+      // ---- 归档浏览：设置页「归档」组用 ----
+      // GET /archive —— 列出归档目录里的文件（name/size/mtime，mtime 倒序）；目录不存在返回空列表。
+      if (method === 'GET' && pathname === `${API_PREFIX}/archive`) {
+        const cfg = readConfig().config
+        const dir = resolveArchiveDir(cfg.archiveDir)
+        let items: { name: string; size: number; mtime: number }[] = []
+        try {
+          const entries = await readdir(dir, { withFileTypes: true })
+          const files = entries.filter((e) => e.isFile())
+          items = await Promise.all(
+            files.map(async (e) => {
+              try {
+                const st = statSync(join(dir, e.name))
+                return { name: e.name, size: st.size, mtime: st.mtimeMs }
+              } catch {
+                return { name: e.name, size: 0, mtime: 0 }
+              }
+            }),
+          )
+          items.sort((a, b) => b.mtime - a.mtime)
+        } catch {
+          items = []
+        }
+        sendJson(res, 200, { ok: true, dir, items })
+        return
+      }
+
+      // GET /archive/file?name=<file> —— 读单个归档文件内容（限 200KB，超出截断并标记）。
+      if (method === 'GET' && pathname === `${API_PREFIX}/archive/file`) {
+        const cfg = readConfig().config
+        const dir = resolveArchiveDir(cfg.archiveDir)
+        const name = url.searchParams.get('name') ?? ''
+        // 只允许纯文件名，防目录穿越。
+        if (name === '' || name.includes('/') || name.includes('\\') || name.includes('..')) {
+          sendJson(res, 400, { ok: false, reason: 'invalid-name' })
+          return
+        }
+        const LIMIT = 200 * 1024
+        try {
+          const st = statSync(join(dir, name))
+          if (!st.isFile()) {
+            sendJson(res, 404, { ok: false, reason: 'not-file' })
+            return
+          }
+          const buf = await readFile(join(dir, name))
+          const truncated = buf.length > LIMIT
+          const text = buf.subarray(0, LIMIT).toString('utf8')
+          sendJson(res, 200, { ok: true, name, size: st.size, mtime: st.mtimeMs, truncated, text })
+        } catch {
+          sendJson(res, 404, { ok: false, reason: 'not-found' })
+        }
+        return
+      }
+
       // GET /status —— 自检
       if (method === 'GET' && pathname === `${API_PREFIX}/status`) {
         const clients = liveClients()

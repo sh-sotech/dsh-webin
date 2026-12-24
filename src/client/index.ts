@@ -4363,16 +4363,8 @@ const EARLY_GIVE_UP_MS = 120_000
         [
           createElement('span', { className: loggedIn ? 'webin-dot ok' : 'webin-dot', key: 'dot' }),
           createElement('span', { className: 'webin-title-name', key: 'name' }, `${provider.name} · 网页版对话`),
-          createElement(
-            'button',
-            {
-              className: 'webin-act',
-              key: 'min',
-              title: '最小化到右下角头像（网页不卸载，生成不中断）',
-              onClick: () => setMode('minimized'),
-            },
-            '最小化',
-          ),
+          // 标题栏空白处即拖动柄（startDrag 在父级 onPointerDown 上）；
+          // 「最小化」按钮已移除——收起走右下角头像，标题栏只留拖动语义。
         ],
       ),
       createElement('div', { className: 'webin-body', key: 'body' }, [
@@ -4481,112 +4473,6 @@ const EARLY_GIVE_UP_MS = 120_000
           'button',
           {
             className: 'webin-act',
-            key: 'd',
-            disabled: !ready,
-            onClick: () => {
-              const el = hostRef.current?.querySelector('webview') as GuestElement | null
-              if (el === null) return
-              /**
-               * ## 诊断要回答「DOM 抓取到底看到了什么」
-               *
-               * 现在整个设计押在 DOM 抓取上，所以诊断必须包含它 ——
-               * 否则用户说「还是不行」时我只能靠猜。
-               *
-               * 两份数据合并：
-               *   1. `buildDiagnoseScript` —— 输入框/按钮/POST 路径
-               *   2. `buildScrapeScript`   —— **它实际读到了哪几条回复**
-               *      （`count` / `selector` / 每条的长度与前 80 字）
-               */
-              void (async () => {
-                try {
-                  const raw = await execJs<string>(el, buildDiagnoseScript(sendHintsFor(provider)), 15_000)
-                  const base = raw === EXEC_TIMEOUT ? '{"error":"诊断脚本超时"}' : String(raw)
-                  /** ⭐ 诊断也走「先滚后抓」—— 否则诊断看到的是滚动前的页面（旧内容）。 */
-                  const scrapeRaw = await scrapeWithScroll(el, 12_000)
-                  /**
-                   * ## ⭐ 导出页面真实结构（发现类名，而不是猜）
-                   *
-                   * ## 为什么必须做（trace 给出的决定性证据）
-                   *
-                   * 端到端跑完读 trace，拿到：
-                   *
-                   *     .ds-markdown          → found: 0
-                   *     [class*="markdown"]   → found: 0   ← 极宽泛的匹配也是 0！
-                   *     root: "body"                        ← 没有 main
-                   *
-                   * `[class*="markdown"]` 命中 0 说明页面上**根本没有**
-                   * 带 "markdown" 的类名 —— 我的候选表整个是错的。
-                   *
-                   * 继续猜没意义，所以这里把结构导出来：
-                   *   - `chain`：含「最后一条回复文字」的元素祖先链
-                   *     ⇒ 回复容器与消息列表容器都在这条链上
-                   *   - `topClasses`：出现 >= 2 次的类名频次
-                   *   - `cands`：各候选选择器**实际命中几个**
-                   *
-                   * needle 用「最后一条回复的前 20 字」—— 那是页面上
-                   * 一定存在的文字，用它反查容器最可靠。
-                   */
-                  const scrapeForNeedle =
-                    scrapeRaw === EXEC_TIMEOUT
-                      ? ''
-                      : (() => {
-                          try {
-                            const s = JSON.parse(String(scrapeRaw)) as { last?: string }
-                            return String(s.last ?? '').slice(0, 20)
-                          } catch {
-                            return ''
-                          }
-                        })()
-                  const domRaw = await execJs<string>(el, buildDomReportScript(scrapeForNeedle), 15_000)
-                  let merged = base
-                  try {
-                    const parsed = JSON.parse(base) as Record<string, unknown>
-                    if (domRaw !== EXEC_TIMEOUT) {
-                      try {
-                        parsed.dom = JSON.parse(String(domRaw)) as unknown
-                      } catch {
-                        parsed.dom = { error: 'DOM 报告 JSON 解析失败' }
-                      }
-                    }
-                    if (scrapeRaw !== EXEC_TIMEOUT) {
-                      const s = JSON.parse(String(scrapeRaw)) as {
-                        ok?: boolean
-                        count?: number
-                        selector?: string
-                        last?: string
-                        think?: string
-                      }
-                      parsed.scrape = {
-                        ok: s.ok === true,
-                        /** 读到几条回复 —— 这里若是 0，说明选择器没匹配上。 */
-                        count: s.count ?? 0,
-                        /** 命中的选择器（`longest-div` = 走了兜底）。 */
-                        selector: s.selector ?? '',
-                        最后一条长度: (s.last ?? '').length,
-                        最后一条开头: (s.last ?? '').slice(0, 80),
-                        思考长度: (s.think ?? '').length,
-                      }
-                    } else {
-                      parsed.scrape = { error: 'DOM 抓取脚本超时' }
-                    }
-                    merged = JSON.stringify(parsed, null, 2)
-                  } catch {
-                    /* JSON 解析失败就用原文 */
-                  }
-                  setDiagnosis(merged)
-                  console.log('[dsh-webin] 页面结构诊断', merged)
-                } catch (e) {
-                  setDiagnosis(`诊断失败：${String(e)}`)
-                }
-              })()
-            },
-          },
-          '诊断',
-        ),
-        createElement(
-          'button',
-          {
-            className: 'webin-act',
             key: 'r',
             disabled: !ready,
             onClick: () => {
@@ -4597,16 +4483,24 @@ const EARLY_GIVE_UP_MS = 120_000
           '刷新',
         ),
         createElement('span', { className: 'webin-sep', key: 'sep2' }),
-        /** 浮窗入口：把网页版对话变成独立小窗（不遮挡 DSH 输入框）。「+」菜单里也能开关。 */
+        /**
+         * 「移动」拖动柄：按住拖动浮窗位置（与标题栏同一套 startDrag 链路）。
+         * 用 span 而非 button —— shouldStartDrag 会跳过 button/input 等交互元素，
+         * 拖动柄必须是普通元素才能触发拖动。
+         */
         createElement(
-          'button',
+          'span',
           {
-            className: 'webin-act',
-            key: 'fw',
-            title: '变成独立浮窗：可拖动、可缩放，不遮挡 DSH 输入框',
-            onClick: () => setMode('float'),
+            className: 'webin-act webin-move',
+            key: 'mv',
+            title: '按住拖动浮窗位置',
+            // 注意：不能加 role="button" —— shouldStartDrag 会把它当交互元素跳过拖动。
+            onPointerDown: startDrag('move'),
+            onPointerMove: onDragMove,
+            onPointerUp: onDragEnd,
+            onPointerCancel: onDragEnd,
           },
-          '浮窗',
+          '移动',
         ),
       ]),
       // webview 的挂载容器：React 只渲染这个空 div，guest 由 effect 里 appendChild 放进来。
@@ -4937,6 +4831,18 @@ export function LdwSettings(): unknown {
   const [ver, setVer] = useState<VersionState | null>(null)
   const [checking, setChecking] = useState(false)
   const [checkNote, setCheckNote] = useState('')
+  /** 连接状态卡片：host /status 摘要。 */
+  const [conn, setConn] = useState<{ ok: boolean; lines: string[] } | null>(null)
+  /** 归档浏览：文件列表 + 当前打开的文件内容。 */
+  const [arch, setArch] = useState<{
+    dir: string
+    items: { name: string; size: number; mtime: number }[]
+    loading: boolean
+    open: string
+    content: string
+    truncated: boolean
+    note: string
+  } | null>(null)
 
   /**
    * 拉版本信息。
@@ -5036,6 +4942,108 @@ export function LdwSettings(): unknown {
     const timer = window.setInterval(() => void refresh(), 5000)
     return () => window.clearInterval(timer)
   }, [refresh])
+
+  /** 连接状态：拉 /status，失败显示「未连接」。 */
+  const loadConn = useMemo(
+    () => async () => {
+      try {
+        const res = await fetchJson(`${LDW_API}/status`, undefined, 8000)
+        if (res === undefined) {
+          setConn({ ok: false, lines: ['host 无响应（/status 超时）'] })
+          return
+        }
+        const d = (await res.json()) as {
+          ok?: boolean
+          plugin?: string
+          clients?: { platform?: string; loggedIn?: boolean; lastSeen?: number }[]
+          platforms?: unknown[]
+          root?: string
+        }
+        const clients = Array.isArray(d.clients) ? d.clients : []
+        const online = clients.filter((c) => typeof c.lastSeen === 'number' && Date.now() - (c.lastSeen as number) < 30_000)
+        setConn({
+          ok: d.ok === true,
+          lines: [
+            `插件 ${String(d.plugin ?? 'dsh-webin')} · host 已连接`,
+            `在线客户端 ${online.length} 个 · 平台 ${Array.isArray(d.platforms) ? d.platforms.length : 0} 个`,
+            `状态目录 ${String(d.root ?? '')}`,
+          ],
+        })
+      } catch {
+        setConn({ ok: false, lines: ['未连接：无法读取 /status'] })
+      }
+    },
+    [],
+  )
+  useEffect(() => {
+    void loadConn()
+    const t = window.setInterval(() => void loadConn(), 10000)
+    return () => window.clearInterval(t)
+  }, [loadConn])
+
+  /** 归档列表：进设置页拉一次 + 手动刷新。 */
+  const loadArchive = useMemo(
+    () => async (openName?: string) => {
+      setArch((prev) => ({
+        dir: prev?.dir ?? '',
+        items: prev?.items ?? [],
+        loading: true,
+        open: openName ?? prev?.open ?? '',
+        content: prev?.content ?? '',
+        truncated: false,
+        note: prev?.note ?? '',
+      }))
+      try {
+        const res = await fetchJson(`${LDW_API}/archive`, undefined, 8000)
+        if (res === undefined) {
+          setArch((prev) => prev && { ...prev, loading: false, note: '读取归档列表失败（host 无响应）' })
+          return
+        }
+        const d = (await res.json()) as { dir?: string; items?: { name: string; size: number; mtime: number }[] }
+        setArch((prev) => ({
+          dir: String(d.dir ?? ''),
+          items: Array.isArray(d.items) ? d.items : [],
+          loading: false,
+          open: prev?.open ?? '',
+          content: prev?.content ?? '',
+          truncated: prev?.truncated ?? false,
+          note: '',
+        }))
+      } catch {
+        setArch((prev) => prev && { ...prev, loading: false, note: '读取归档列表失败' })
+      }
+    },
+    [],
+  )
+  /** 打开某个归档文件看内容。 */
+  const openArchiveFile = useMemo(
+    () => async (name: string) => {
+      setArch((prev) => prev && { ...prev, open: name, content: '', truncated: false, note: '读取中…' })
+      try {
+        const res = await fetchJson(`${LDW_API}/archive/file?name=${encodeURIComponent(name)}`, undefined, 10000)
+        if (res === undefined) {
+          setArch((prev) => prev && { ...prev, note: '读取文件失败（host 无响应）' })
+          return
+        }
+        const d = (await res.json()) as { ok?: boolean; text?: string; truncated?: boolean; reason?: string }
+        setArch((prev) =>
+          prev && {
+            ...prev,
+            open: name,
+            content: typeof d.text === 'string' ? d.text : '',
+            truncated: d.truncated === true,
+            note: d.ok === true ? '' : `读取失败：${String(d.reason ?? '未知')}`,
+          },
+        )
+      } catch {
+        setArch((prev) => prev && { ...prev, note: '读取文件失败' })
+      }
+    },
+    [],
+  )
+  useEffect(() => {
+    void loadArchive()
+  }, [loadArchive])
 
   /** 拉配置（进设置页时一次 + 保存后一次）。 */
   const loadConfig = useMemo(
@@ -5722,6 +5730,114 @@ export function LdwSettings(): unknown {
       ),
     ),
 
+    /* ── 连接状态 ─────────────────────────────────────────────────── */
+    createElement(
+      'section',
+      { className: 'ldw-sec' },
+      createElement(
+        'div',
+        { className: 'ldw-sechead' },
+        createElement('span', { className: 'ldw-sec-title' }, '连接状态'),
+        createElement('span', { className: 'ldw-sec-hint' }, 'host 通道 / 客户端在线情况'),
+      ),
+      createElement(
+        'div',
+        { className: 'ldw-panel' },
+        conn === null
+          ? createElement('p', { className: 'ldw-note' }, '正在检测…')
+          : createElement(
+              'div',
+              { style: { display: 'flex', flexDirection: 'column', gap: 6 } },
+              ...conn.lines.map((t, i) =>
+                createElement(
+                  'div',
+                  { key: i, className: 'ldw-set-row' },
+                  createElement('span', { className: `ldw-dot ${conn.ok ? 'ok' : ''}`.trim() }),
+                  createElement('span', { className: 'ldw-set-value' }, t),
+                ),
+              ),
+              !conn.ok
+                ? createElement('p', { className: 'ldw-note' }, '面板功能可能不可用 —— 请确认插件 host 已启动。')
+                : null,
+            ),
+      ),
+    ),
+
+    /* ── 归档浏览 ─────────────────────────────────────────────────── */
+    createElement(
+      'section',
+      { className: 'ldw-sec' },
+      createElement(
+        'div',
+        { className: 'ldw-sechead' },
+        createElement('span', { className: 'ldw-sec-title' }, '归档文件'),
+        createElement(
+          'span',
+          { className: 'ldw-sec-hint' },
+          arch !== null && arch.dir !== '' ? arch.dir : '查看 / 打开归档 Markdown',
+        ),
+        createElement(
+          'button',
+          {
+            type: 'button',
+            className: 'ldw-linkbtn',
+            onClick: () => void loadArchive(),
+          },
+          '刷新',
+        ),
+      ),
+      createElement(
+        'div',
+        { className: 'ldw-panel' },
+        arch === null || arch.loading
+          ? createElement('p', { className: 'ldw-note' }, '正在读取归档列表…')
+          : arch.items.length === 0
+            ? createElement('p', { className: 'ldw-note' }, '暂无归档文件（归档未开启或还没有成功轮次）。')
+            : createElement(
+                'div',
+                { style: { display: 'flex', flexDirection: 'column', gap: 4 } },
+                ...arch.items.map((it) =>
+                  createElement(
+                    'div',
+                    { key: it.name, className: 'ldw-loginrow' },
+                    createElement(
+                      'button',
+                      {
+                        type: 'button',
+                        className: 'ldw-linkbtn',
+                        onClick: () => void openArchiveFile(it.name),
+                      },
+                      it.name,
+                    ),
+                    createElement(
+                      'span',
+                      { className: 'ldw-note' },
+                      `${Math.max(1, Math.round(it.size / 1024))} KB · ${new Date(it.mtime).toLocaleString()}`,
+                    ),
+                  ),
+                ),
+              ),
+        arch !== null && arch.note !== ''
+          ? createElement('p', { className: 'ldw-note' }, arch.note)
+          : null,
+        arch !== null && arch.open !== ''
+          ? createElement(
+              'div',
+              { style: { marginTop: 8 } },
+              createElement(
+                'div',
+                { className: 'ldw-note' },
+                `${arch.open}${arch.truncated ? '（内容过大，已截断显示前 200KB）' : ''}`,
+              ),
+              createElement('pre', {
+                className: 'ldw-textarea',
+                style: { whiteSpace: 'pre-wrap', maxHeight: 320, overflow: 'auto', marginTop: 6 },
+              }, arch.content === '' ? '（空）' : arch.content),
+            )
+          : null,
+      ),
+    ),
+
     /* ── 操作反馈 ─────────────────────────────────────────────────── */
     note !== ''
       ? createElement(
@@ -5775,6 +5891,21 @@ export function apply(ctx: {
     document.head.appendChild(style)
     return () => style.remove()
   }, 'dsh-webin: stylesheet')
+
+  /**
+   * 诊断脚本导出到 console（仅开发调试用，无界面入口）。
+   *
+   * 「诊断」按钮已从工具条移除（v0.3.7，用户要求），但 `buildDiagnoseScript`
+   * 生成的页面结构 dump 仍是排查「模型不回复」的手段 —— 挂到 window 上，
+   * 开发者在 DevTools 里 `__webinDiagnose()` 即可用，插件不再占界面位。
+   */
+  ctx.effect(() => {
+    const w = window as unknown as Record<string, unknown>
+    w.__webinDiagnose = buildDiagnoseScript
+    return () => {
+      delete w.__webinDiagnose
+    }
+  }, 'dsh-webin: diagnose export')
 
   // ---- 常驻宿主：shell.overlay（root scope，不随标签 / Session 卸载）----
   ctx.effect(

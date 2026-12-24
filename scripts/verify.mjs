@@ -25,7 +25,7 @@ const checks = [
   ['注册 shell.overlay（常驻宿主）', src.includes('shell.overlay')],
   ['宿主 id = ldw-host', src.includes('ldw-host')],
   ['order = 20', /order:\s*20/.test(src)],
-  ['默认最小化悬浮头像与浮窗两态', /react\.useState\)\(\(\) => readFloatMode\(\)\)/.test(src) && src.includes('setMode("minimized")')],
+  ['默认最小化悬浮头像与浮窗两态', /react\.useState\)\(\(\) => readFloatMode\(\)\)/.test(src) && (src.includes('nextCycleMode') || src.includes('setMode("minimized")') || src.includes("setMode('minimized')"))],
   ['宿主组件存在', src.includes('webin-host')],
   ['宿主不重建 DOM（只改 style）', src.includes('visibility')],
   ['最小化头像使用绿色边框', src.includes('.webin-avatar.webin-avatar-minimized{border:2px solid var(--dsw-alias-state-success-primary)}')],
@@ -100,7 +100,7 @@ const checks = [
   ['发送：拆分出触发脚本', src.includes('buildTriggerScript')],
   ['发送：触发脚本有多策略候选', src.includes('near-input') || src.includes('scoreByGeometry')],
   ['发送：几何评分', src.includes('scoreByGeometry')],
-  ['发送：诊断脚本', src.includes('buildDiagnoseScript')],
+  ['诊断上报链路（/diagnostic POST）', src.includes('/dsh-webin/api/diagnostic')],
   /** 回复改由 DOM 轮询读取（主路径）。 */
   ['回复：DOM 抓取脚本存在', src.includes('buildScrapeScript')],
   ['回复：按条数增长判断新回复', src.includes('baselineRef')],
