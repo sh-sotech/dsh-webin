@@ -4311,8 +4311,8 @@ const EARLY_GIVE_UP_MS = 120_000
     if (el === null) return
     if (fixAttemptsRef.current >= 4) return
     const current = el.getBoundingClientRect()
-    const dx = target.left - current.left
-    const dy = target.top - current.top
+    const dx = floatRect.left - current.left
+    const dy = floatRect.top - current.top
     if (Math.abs(dx) < 0.5 && Math.abs(dy) < 0.5) {
       fixAttemptsRef.current = 0
       return
