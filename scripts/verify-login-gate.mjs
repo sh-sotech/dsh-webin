@@ -139,8 +139,9 @@ console.log('[1] 未登录时：不列出模型')
   await apply(A.ctx)
   const adapter = A.adapters.get('webin-deepseek')
   const models = await adapter.listModels('webin-webai')
-  check('⭐ 未登录 ⇒ 单入口也不列', models.length, 0)
-  /** v0.3.13 规则 d：全未登录时调用单入口要给明确错误（不瞎挑平台）。 */
+  check('⭐ 开关打开后入口独立于登录快照出现', models.length, 1)
+  check('⭐ 单入口 id 是 webai-auto', models[0]?.id, 'webai-auto')
+  /** v0.3.13 规则 d：全未登录时真正调用单入口才报错（不瞎挑平台）。 */
   const stream = adapter.stream({
     provider: 'webin-webai',
     model: 'webai-auto',
@@ -169,7 +170,7 @@ console.log('\n[2] ⭐ 登录后：列出模型')
   check('⭐ name 是「网页版AI对话」', models[0]?.name, '网页版AI对话')
 }
 
-console.log('\n[3] ⭐ 未登录快照（userToken=null）不算登录')
+console.log('\n[3] ⭐ 未登录快照（userToken=null）：入口仍显示，发送时才拦截')
 {
   /**
    * 实测坑：DeepSeek 未登录时也写 `userToken` 键，值是 `{"value":null}`。
@@ -186,7 +187,7 @@ console.log('\n[3] ⭐ 未登录快照（userToken=null）不算登录')
   await apply(A.ctx)
   const adapter = A.adapters.get('webin-deepseek')
   const models = await adapter.listModels('webin-webai')
-  check('⭐ null token ⇒ 不算登录', models.length, 0)
+  check('⭐ null token 仍显示单入口', models.length, 1)
 }
 
 console.log('\n[4] 坏快照文件不能让插件挂掉')
@@ -202,7 +203,7 @@ console.log('\n[4] 坏快照文件不能让插件挂掉')
   check('⭐ 坏文件不影响加载', threw, null)
   const adapter = A.adapters.get('webin-deepseek')
   const models = await adapter.listModels('webin-webai')
-  check('坏文件 ⇒ 视为未登录', models.length, 0)
+  check('坏文件也不隐藏单入口', models.length, 1)
 }
 
 console.log('\n[5] ⭐ 畸形 token（像 JSON 但解析失败）不能被当成有效')
@@ -212,7 +213,7 @@ console.log('\n[5] ⭐ 畸形 token（像 JSON 但解析失败）不能被当成
   await apply(A.ctx)
   const adapter = A.adapters.get('webin-deepseek')
   const models = await adapter.listModels('webin-webai')
-  check('⭐ 畸形值不算登录', models.length, 0)
+  check('⭐ 畸形值也不隐藏单入口', models.length, 1)
 }
 
 console.log('\n[6] 裸字符串 token（旧版页面写法）算登录')

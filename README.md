@@ -1,5 +1,7 @@
 # dsh-webin
 
+> **v0.3.14 更新**：修复「在模型选择器里显示网页版模型」开关打开后，单入口仍被登录快照判据提前隐藏的问题：开关打开时始终显示唯一 `网页版AI对话` / `webai-auto`，登录检查延迟到真正发送时；全未登录会给出明确错误。项目归属文案更新为「由用户独立派生并维护」，保留原作者 moChen 与 Apache-2.0 来源致谢。
+>
 > **v0.3.13 更新**：模型选择器聚合为**单一入口**——「网页版AI对话」组下只有一条 `webai-auto`，平台分组不再列出（选择器里只有一个 webin 入口）；具体平台由插件自动路由（当前平台 → 最近用过 → 默认平台 → 第一个已登录；全未登录时给出明确指引），选中理由写 debug 日志；老平台路由仍注册、老模型 id（`deepseek:ldw-fast` 等）照常解析，旧会话不断。
 >
 > **v0.3.12 更新**：**归档功能全量移除**（用户指令）——host 落盘模块、三个 `/archive` 端点、设置页归档浏览区、浮窗「归档」按钮、配置项 `archiveEnabled`/`archiveDir` 全部撤掉，插件不再写也不再读任何归档文件（磁盘上已有的归档目录保留不动）；**修复用户原话被 DSH 注入的 `<system-reminder>` 吞掉**——DSH 把 AGENTS.md / 每轮时间戳以 user 消息注入且排在用户原话之后，插件现在倒序扫描并剥掉 reminder，剥空则继续往前找（此前网页端只收到一坨 harness 元数据，用户真正的问题没发出去）；新增浮窗字号三档（小/中/大，记忆到 localStorage，页面重载后重新注入）。
@@ -25,28 +27,25 @@
 
 ## 来源与授权
 
-本项目是 `dsh-webin` 的第三代维护分支，原始代码与设计出自 **moChen**：
+本项目是由用户独立派生并持续维护的 `dsh-webin` 社区版本，原始代码与设计出自 **moChen**：
 
 - **原始作者**：[moChen](https://github.com/cv-superding) —— [`cv-superding/dsh-webin`](https://github.com/cv-superding/dsh-webin)，
   本分支接续其 v0.2.25（`dfa5262`），遵循 Apache License 2.0。
-- **前任派生**：[`biezhixiwodainiwanzhangba/dsh-webin`](https://github.com/biezhixiwodainiwanzhangba/dsh-webin) —— v0.3.0，
-  「网页版对话」界面重做、输入框「+」入口、验证墙检测等出自这一版。
-- **本仓库**：[`sh-sotech/dsh-webin`](https://github.com/sh-sotech/dsh-webin) —— 自 v0.3.1 起维护，
-  修复多平台登录判定与标签显示，并继续接受 issue。
+- **历史维护致谢**：曾参与维护的 biezhixiwodainiwanzhangba，其历史改动与署名保留在提交记录中；本项目当前由用户独立派生并持续维护。
+- **本仓库**：[`sh-sotech/dsh-webin`](https://github.com/sh-sotech/dsh-webin) —— 当前由用户独立派生维护，持续修复多平台登录判定、消息传输与 DSH 集成。
 
 原始提交历史与作者署名完整保留在本仓库中。
 
 | | |
 |---|---|
 | 原始项目 / 作者 | `cv-superding/dsh-webin` / moChen（v0.2.25 = `dfa5262`）|
-| 前任派生 | `biezhixiwodainiwanzhangba/dsh-webin`（v0.3.0）|
-| 本仓库 | `https://github.com/sh-sotech/dsh-webin` |
-| 当前版本 | **v0.3.13**（2026-12-24，见 [CHANGELOG.md](CHANGELOG.md)）|
+| 历史维护致谢 | biezhixiwodainiwanzhangba（署名保留，非当前项目归属）|
+| 本仓库 | `https://github.com/sh-sotech/dsh-webin`（用户独立派生维护）|
+| 当前版本 | **v0.3.14**（2026-12-24，见 [CHANGELOG.md](CHANGELOG.md)）|
 | 本地项目路径 | `F:\AgentWorkspace\_projects\20261223_dsh_webin` |
 | 许可证 | Apache-2.0，修改说明见 [NOTICE](NOTICE)，改动清单见 [CHANGELOG.md](CHANGELOG.md) |
 
-同名 fork 说明：`zgbkdzj/dsh-webin`（袋子君）与本站是**同一上游的两个不同 fork**，
-不是彼此的后续版本 —— 他那份停在 v0.2.24，本仓库接的是 v0.2.25。
+归属说明：本项目当前由用户独立派生维护；原作者 moChen 的来源、许可证与历史维护署名均保留。
 
 本项目是社区派生版本，不代表原作者与前任维护者背书；名称「dsh-webin」沿用自上游，仅用于指明派生关系。
 
@@ -1241,9 +1240,8 @@ LDW 必须**全局单例**，并继续用 DSH 自己的 compaction 压上下文�
 
 ## 致谢
 
-本项目的代码、设计与文档来自 **moChen**（[`cv-superding/dsh-webin`](https://github.com/cv-superding/dsh-webin)，Apache-2.0）
-与 [`biezhixiwodainiwanzhangba/dsh-webin`](https://github.com/biezhixiwodainiwanzhangba/dsh-webin)（v0.3.0）的持续维护，
-本仓库只在其上做增量修复，在此向原作者与前任维护者致谢。
+本项目的原始代码、设计与文档来自 **moChen**（[`cv-superding/dsh-webin`](https://github.com/cv-superding/dsh-webin)，Apache-2.0）；
+历史维护者 biezhixiwodainiwanzhangba 的署名与历史贡献保留在记录中。当前项目由用户独立派生并持续维护，在此向原作者与历史维护者致谢。
 
 设计思路还受益于以下项目：
 

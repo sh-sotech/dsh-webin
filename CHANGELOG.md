@@ -1,3 +1,16 @@
+## v0.3.14（2026-12-24）
+
+### 修复：打开模型展示开关后始终显示单入口
+
+- 根因：`listModels('webin-webai')` 在开关打开后仍先调用自动选平台；当登录快照尚未写回或判据未命中时，`pickAutoPlatform()` 返回空，导致唯一入口被错误隐藏。
+- 修复：开关打开时始终返回唯一 `webai-auto` /「网页版AI对话」条目；登录检查延迟到 `resolveModel`、`prepareCall` 与 `streamOnce` 真正发送时。全未登录仍返回 `WEBIN_NOT_LOGGED_IN` 明确错误。
+- 回归：更新 `verify-login-gate.mjs` 覆盖无登录快照、null token、坏快照、畸形 token 下入口仍显示，以及真正调用时的登录错误；`verify-picker-gate.mjs` 覆盖默认关闭、打开、关闭、恢复默认热切换。
+
+### 归属文案校正
+
+- README、NOTICE、package description 改为「由用户独立派生并持续维护」；不再沿用前任仓库作为当前项目的归属表述。
+- 保留原作者 moChen / `cv-superding/dsh-webin`、Apache-2.0 来源与历史维护者 biezhixiwodainiwanzhangba 的署名致谢。
+
 ## v0.3.13（2026-12-24）
 
 ### 模型选择器：聚合为单一入口「网页版AI对话」
@@ -219,7 +232,7 @@
 
 仓库迁到自己的项目目录（`F:\AgentWorkspace\_projects\20261223_dsh_webin`），
 版本元数据（`repository` / `bugs` / `homepage`）指向 [`sh-sotech/dsh-webin`](https://github.com/sh-sotech/dsh-webin)；
-README、NOTICE 补全三代来源（原作者 moChen → 前任派生 biezhixiwodainiwanzhangba → 本仓库）与致谢，
+README、NOTICE 补全原作者 moChen、历史维护者 biezhixiwodainiwanzhangba 与当前用户维护项目的署名致谢，
 作者署名与提交历史保持原样。
 
 ## v0.3.0

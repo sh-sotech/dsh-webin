@@ -12,10 +12,10 @@
       "name": "dsh-webin",
       "title": "网页版对话",
       "description": "仅桌面版 DSH 可用。在 DSH 里用真实浏览器驱动 chat.deepseek.com / 豆包 / 千问 等网页版：真登录、真打字、真发送，回复从页面读出，可作为模型 provider。派生自 cv-superding/dsh-webin（Apache-2.0）。",
-      "author": "biezhixiwodainiwanzhangba",
-      "homepage": "https://github.com/biezhixiwodainiwanzhangba/dsh-webin",
+      "author": "本项目维护者",
+      "homepage": "https://github.com/sh-sotech/dsh-webin",
       "repository": {
-        "url": "https://github.com/biezhixiwodainiwanzhangba/dsh-webin"
+        "url": "https://github.com/sh-sotech/dsh-webin"
       },
       "metadata": {
         "keywords": [
@@ -33,7 +33,7 @@
           "publishTimestamp": 1795413335,
           "source": {
             "type": "git",
-            "url": "https://github.com/biezhixiwodainiwanzhangba/dsh-webin",
+            "url": "https://github.com/sh-sotech/dsh-webin",
             "commit": "8daf272e05b43a695e646e6f78637499c03cca20"
           },
           "engines": {

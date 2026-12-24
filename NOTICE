@@ -8,8 +8,8 @@ Copyright 2026 the dsh-webin contributors
   许可：Apache License 2.0
 
 派生来源为该仓库 main 分支 v0.2.25（提交 dfa52627e9bec84f269e9fa78e8e342a98dea0e3）。
-第二代派生仓库：https://github.com/biezhixiwodainiwanzhangba/dsh-webin（v0.3.0）
-第三代派生仓库（本仓库）：https://github.com/sh-sotech/dsh-webin（v0.3.1 起）
+历史维护致谢：biezhixiwodainiwanzhangba（其历史署名保留在提交记录与本说明中）
+当前项目：由用户独立派生并持续维护，仓库地址：https://github.com/sh-sotech/dsh-webin
 
 依照 Apache License 2.0 第 4(b) 条，此处说明本派生版本对原作品的修改：
 
@@ -29,8 +29,8 @@ Copyright 2026 the dsh-webin contributors
 
 完整改动见 CHANGELOG.md 的 v0.3.1 与 v0.3.0 段。
 
-本项目与原作者的官方发行版、前任派生均相互独立，不代表原作者或前任维护者背书；
-「dsh-webin」名称沿用自上游仓库，仅用于指明派生关系。
+本项目由用户独立派生并持续维护，不代表原作者或历史维护者背书；
+「dsh-webin」名称沿用自上游仓库，仅用于指明来源关系。
 
 Licensed under the Apache License, Version 2.0 (the "License");
 you may not use this file except in compliance with the License.
