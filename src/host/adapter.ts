@@ -1113,6 +1113,15 @@ export function createAdapter(deps: AdapterDeps) {
     provider: Provider,
     spec: Provider['models'][number],
     requested: string,
+    /**
+     * v0.3.15：目录元信息覆盖（仅聚合入口 `webai-auto` 用）。
+     *
+     * DSH 构建模型目录时会对每条模型调 `resolveModelInfo`，并强制
+     * `resolved.name` 与 `listModels` 的展示名一致语义（选择器显示的是
+     * 目录里的名字）。聚合入口必须保持「网页版AI对话」这个名，
+     * 不能被解析出的平台模型名（如「DeepSeek」）顶掉。
+     */
+    catalog?: { name: string; description?: string },
   ) {
     const id = requested === '' ? qualifyModel(provider.id, spec.id) : requested
     const thinking = spec.thinking === true
@@ -1120,8 +1129,8 @@ export function createAdapter(deps: AdapterDeps) {
     return {
       provider: route,
       id,
-      name: spec.name,
-      description: spec.description ?? provider.name,
+      name: catalog?.name ?? spec.name,
+      description: catalog?.description ?? spec.description ?? provider.name,
       inputModalities: ['text'] as const,
       /**
        * ⚠️ contextWindow 必须与网页端真实容量一致，否则会引发**会话压缩死锁**：
@@ -1900,21 +1909,49 @@ export function createAdapter(deps: AdapterDeps) {
          * 第二种必须继续支持 —— 用户手动选过具体平台模型的会话不能断。
          */
         if (String(model ?? '') === AUTO_MODEL_ID) {
+          /**
+           * v0.3.15：**目录解析永不失败**。
+           *
+           * DSH 的 `buildModelCatalog`（dsh-api-settings-controller/src/models.ts）
+           * 对 `listModels` 列出的**每条**模型都会再调一次 `resolveModelInfo`；
+           * 任何一条抛错，整个 provider 组就被丢进 `failures`，选择器里
+           * **整组消失** —— 这正是「开关开了、全未登录时选不到网页版AI对话」
+           * 的根因（v0.3.14 只修了 listModels，resolveModel 仍在全未登录时 reject）。
+           *
+           * 同时 dsh-llm 的 `normalizeModelInfo` 强制
+           * `resolved.provider === 请求的 provider`：这里必须回 `AUTO_ROUTE`，
+           * 不能回 `routeFor(平台)`（v0.3.14 及之前回平台路由，即使有登录平台
+           * 也会被判 INVALID_MODEL_INFO，整组照样消失）。
+           *
+           * 全未登录时给「占位解析」：身份保持聚合入口，容量按默认平台报，
+           * 不声明 reasoning（避免 DSH 往请求里塞默认 effort）；
+           * 真正的登录门禁在 `streamOnce` 发消息那一刻报 WEBIN_NOT_LOGGED_IN。
+           */
           const picked = pickAutoPlatform()
           if (picked === undefined) {
-            return Promise.reject(new Error(AUTO_NO_LOGIN_MESSAGE))
+            const fallback = registry.get(DEFAULT_PROVIDER_ID)
+            const fallbackSpec = fallback.models[0]!
+            const info = resolvedModelInfo(AUTO_ROUTE, fallback, fallbackSpec, AUTO_MODEL_ID, {
+              name: '网页版AI对话',
+              description: AUTO_NO_LOGIN_MESSAGE,
+            })
+            delete (info as { reasoning?: unknown }).reasoning
+            return Promise.resolve(info)
           }
           deps.logger?.debug?.(
             `自动路由：选中平台 ${picked.provider.id}（规则：${picked.reason}）`,
           )
           return Promise.resolve(
-            resolvedModelInfo(routeFor(picked.provider.id), picked.provider, picked.spec, AUTO_MODEL_ID),
+            resolvedModelInfo(AUTO_ROUTE, picked.provider, picked.spec, AUTO_MODEL_ID, {
+              name: '网页版AI对话',
+            }),
           )
         }
         const parsed = parseModel(model)
         const plat = registry.get(parsed.providerId)
         const spec = plat.models.find((m) => m.id === parsed.modelId) ?? plat.models[0]!
-        return Promise.resolve(resolvedModelInfo(routeFor(plat.id), plat, spec, String(model ?? '')))
+        /** v0.3.15：请求路由是 AUTO_ROUTE，回显 provider 必须一致（normalizeModelInfo 契约）。 */
+        return Promise.resolve(resolvedModelInfo(AUTO_ROUTE, plat, spec, String(model ?? '')))
       }
       const { provider: plat, spec } = resolve(provider, String(model ?? ''))
       return Promise.resolve(resolvedModelInfo(provider, plat, spec, String(model ?? '')))
@@ -1923,19 +1960,36 @@ export function createAdapter(deps: AdapterDeps) {
     prepareCall(provider: string, model: string) {
       if (provider === AUTO_ROUTE) {
         if (String(model ?? '') === AUTO_MODEL_ID) {
+          /**
+           * v0.3.15：与 `resolveModel` 同一套契约 —— 解析永不失败、
+           * provider 回显 AUTO_ROUTE。全未登录时不在这里抛错：
+           * dsh-llm 的 prepareCall 会把抛错变成含糊的失败，而
+           * `streamOnce` 里有带明确指引的 WEBIN_NOT_LOGGED_IN 门禁。
+           */
           const picked = pickAutoPlatform()
           if (picked === undefined) {
-            return Promise.reject(new Error(AUTO_NO_LOGIN_MESSAGE))
+            const fallback = registry.get(DEFAULT_PROVIDER_ID)
+            const fallbackSpec = fallback.models[0]!
+            const info = resolvedModelInfo(AUTO_ROUTE, fallback, fallbackSpec, AUTO_MODEL_ID, {
+              name: '网页版AI对话',
+              description: AUTO_NO_LOGIN_MESSAGE,
+            })
+            delete (info as { reasoning?: unknown }).reasoning
+            return Promise.resolve({
+              model: info,
+              stream: (options: Parameters<typeof streamOnce>[0]) => streamOnce(options),
+            })
           }
           deps.logger?.debug?.(
             `自动路由：选中平台 ${picked.provider.id}（规则：${picked.reason}）`,
           )
           return Promise.resolve({
             model: resolvedModelInfo(
-              routeFor(picked.provider.id),
+              AUTO_ROUTE,
               picked.provider,
               picked.spec,
               AUTO_MODEL_ID,
+              { name: '网页版AI对话' },
             ),
             stream: (options: Parameters<typeof streamOnce>[0]) => streamOnce(options),
           })
@@ -1944,7 +1998,7 @@ export function createAdapter(deps: AdapterDeps) {
         const plat = registry.get(parsed.providerId)
         const spec = plat.models.find((m) => m.id === parsed.modelId) ?? plat.models[0]!
         return Promise.resolve({
-          model: resolvedModelInfo(routeFor(plat.id), plat, spec, String(model ?? '')),
+          model: resolvedModelInfo(AUTO_ROUTE, plat, spec, String(model ?? '')),
           stream: (options: Parameters<typeof streamOnce>[0]) => streamOnce(options),
         })
       }

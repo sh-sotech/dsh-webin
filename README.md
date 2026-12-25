@@ -1,5 +1,7 @@
 # dsh-webin
 
+> **v0.3.15 更新**：修复「DSH 模型选择器里选不到聚合入口『网页版AI对话』」的真正根因——DSH 构建模型目录时会对每条模型再调一次 `resolveModelInfo`：此前全未登录时 `resolveModel('webin-webai','webai-auto')` 直接抛错（整组被丢进 failures），有登录平台时又回传 `provider=webin-<平台>`（违反 dsh-llm 的 provider 一致性校验，判 INVALID_MODEL_INFO），**两种状态整组都会从选择器消失**。现在 `webai-auto` 的 `resolveModel`/`prepareCall` 永不抛错、provider 恒回显 `webin-webai`、名称保持「网页版AI对话」；全未登录给占位解析（不声明 reasoning），登录门禁留在真正发送时（`WEBIN_NOT_LOGGED_IN`）。新增 `scripts/verify-catalog.mjs` 复刻 DSH 目录链路回归，接入 `npm run check`。
+>
 > **v0.3.14 更新**：修复「在模型选择器里显示网页版模型」开关打开后，单入口仍被登录快照判据提前隐藏的问题：开关打开时始终显示唯一 `网页版AI对话` / `webai-auto`，登录检查延迟到真正发送时；全未登录会给出明确错误。项目归属文案更新为「由用户独立派生并维护」，保留原作者 moChen 与 Apache-2.0 来源致谢。
 >
 > **v0.3.13 更新**：模型选择器聚合为**单一入口**——「网页版AI对话」组下只有一条 `webai-auto`，平台分组不再列出（选择器里只有一个 webin 入口）；具体平台由插件自动路由（当前平台 → 最近用过 → 默认平台 → 第一个已登录；全未登录时给出明确指引），选中理由写 debug 日志；老平台路由仍注册、老模型 id（`deepseek:ldw-fast` 等）照常解析，旧会话不断。
@@ -41,7 +43,7 @@
 | 原始项目 / 作者 | `cv-superding/dsh-webin` / moChen（v0.2.25 = `dfa5262`）|
 | 历史维护致谢 | biezhixiwodainiwanzhangba（署名保留，非当前项目归属）|
 | 本仓库 | `https://github.com/sh-sotech/dsh-webin`（用户独立派生维护）|
-| 当前版本 | **v0.3.14**（2026-12-24，见 [CHANGELOG.md](CHANGELOG.md)）|
+| 当前版本 | **v0.3.15**（2026-12-25，见 [CHANGELOG.md](CHANGELOG.md)）|
 | 本地项目路径 | `F:\AgentWorkspace\_projects\20261223_dsh_webin` |
 | 许可证 | Apache-2.0，修改说明见 [NOTICE](NOTICE)，改动清单见 [CHANGELOG.md](CHANGELOG.md) |
 

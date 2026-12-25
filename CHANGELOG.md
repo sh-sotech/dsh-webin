@@ -1,3 +1,16 @@
+## v0.3.15（2026-12-25）
+
+### 修复：DSH 模型选择器里选不到聚合入口「网页版AI对话」
+
+- 用户现象：desktop profile 已装 0.3.14、`exposeModelsInPicker: true`，但模型选择器里始终没有「网页版AI对话」这一组。
+- 根因（从 DSH `app.asar` 提取源码核对，两处违约都会让**整组**从选择器消失）：
+  1. `dsh-api-settings-controller/src/models.ts` 的 `buildModelCatalog(ctx)` 对 `listModels` 列出的**每条**模型再调 `ctx.llm.resolveModelInfo(provider, id)`，任何一条抛错整组进 `failures`（选择器只渲染成功且非空的组）。v0.3.14 的 `resolveModel('webin-webai','webai-auto')` 在**全未登录**时直接 reject（登录门禁放错了层）——实机所有平台快照均未登录，正踩此路径。
+  2. `dsh-llm` 的 `normalizeModelInfo` 强制 `resolved.provider === 请求的 provider`。v0.3.13/0.3.14 在有登录平台时回传 `provider = routeFor(平台)`（如 `webin-deepseek`），即使登录了也会被判 `INVALID_MODEL_INFO`，整组照样消失。
+- 修复（`src/host/adapter.ts`）：`webai-auto` 的 `resolveModel` / `prepareCall` **永不抛错**；provider 恒回显 `webin-webai`（含总路由下老 id `平台:模型` 的分支）；名称保持「网页版AI对话」，不被解析出的平台模型名顶掉（`resolvedModelInfo` 新增可选目录元信息参数）。全未登录时给占位解析：身份保持聚合入口、容量按默认平台报、不声明 reasoning（避免 DSH 往请求里塞默认 effort）、description 给出登录指引；真正的登录门禁保留在 `streamOnce` 发消息那一刻（`WEBIN_NOT_LOGGED_IN`，与 v0.3.14 的 verify-login-gate 断言一致）。
+- 平台路由 `webin-<platform>` 自身的老会话行为不变（回显仍是平台路由）；`streamOnce` 发消息时重新自动选平台的逻辑不变。
+- 新增 `scripts/verify-catalog.mjs`：复刻 DSH `buildModelCatalog` + `normalizeModelInfo` 的真实校验链路，断言未登录 / 已登录两种状态下「网页版AI对话」组都存活、provider/id/name 契约成立、真正发送时才报登录错误；`package.json` 新增 `verify:catalog` 并接入 `npm run check`。
+- 排查结论存档：运行副本（`profiles/desktop/node_modules/dsh-webin`，builtAt 2026-12-24T13:46Z）与仓库 v0.3.14 逻辑一致，SHA 差异只是构建戳/产物批次；`readConfig()` 读的确实是 `~/.dsh/webin/config.json`（无 `DSH_HOME` 覆盖），开关为 true——问题不在配置或旧构建，在上述目录链路契约。
+
 ## v0.3.14（2026-12-24）
 
 ### 修复：打开模型展示开关后始终显示单入口
